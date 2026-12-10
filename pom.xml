@@ -31,7 +31,7 @@
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- Test scope only: the end-to-end tests drive Chromium (plan C5A, ruling 21). This version uses Chromium build
              1194, which is installed on the build machine, so nothing is downloaded. -->
-        <playwright.version>1.56.0</playwright.version>
+        <playwright.version>1.65.2</playwright.version>
     </properties>
 
     <dependencies>
