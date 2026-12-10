@@ -1,0 +1,24 @@
+# The settings of the local run (plan K1, ruling R17). deploy/k8s/local/run.sh copies this file, and nothing else, into
+# a folder of its own and gives it to deploy/k8s/secrets.sh, which makes the ConfigMap app-config from it. It is read
+# on top of the built-in defaults, like the owner's deploy/config/application.yml. It holds no secret: the run makes
+# the client secret with openssl, and the .invalid names below can never be reached (RFC 2606).
+witnyx:
+  # Nothing outside the Mac (amendment W35). The archiver fetches ENISA's and CISA's catalogues at start and four times
+  # a day, and the ledger asks OSV, EUVD, NVD and GitHub once a day: both are off. The anchor has no timestamp provider,
+  # so it does nothing; the radar reads only the database; alerts and the monthly summary are off by default.
+  archiver:
+    enabled: false
+  ledger:
+    enabled: false
+  # The web app, with a provider that does not exist. The app never asks the provider at start (C5A runbook, step 5.1),
+  # so the web app's page and the start of a sign-in can be checked, and a sign-in can never finish. base-url is the
+  # address of run.sh's port-forward to app-0, as the tunnel's is in the C5A runbook (step 9).
+  web:
+    enabled: true
+    base-url: http://localhost:28080
+    oidc:
+      issuer: https://login.example.invalid
+      authorization-uri: https://login.example.invalid/oauth2/authorize
+      token-uri: https://login.example.invalid/oauth2/token
+      jwk-set-uri: https://login.example.invalid/oauth2/jwks
+      client-id: witnyx-local

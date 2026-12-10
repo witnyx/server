@@ -1,0 +1,12 @@
+# Plain HTTP to HTTPS, 301, for the Ingress app (Traefik's own resource; k3s installs its CRDs). A request that came
+# over HTTPS passes unchanged.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true

@@ -1,0 +1,426 @@
+# Release (plan M9d, Decisions 1, 3 and 4; the model is witnyx/witnyx's release.yml). It builds and tests the server's
+# jar and web app, checks both SBOMs with the Witnyx tool, bundles them with LICENSE, NOTICE and SHA256SUMS, and builds
+# the image for linux/amd64 and linux/arm64, smoke-testing each three ways (deploy/smoke-test.sh).
+# scripts/release-plan.sh decides what else a run does, and its header states the rules:
+# - a pushed plain vX.Y.Z tag in witnyx/server publishes: it signs SHA256SUMS, attests every asset, pushes, signs and
+#   attests the image ghcr.io/witnyx/server:X.Y.Z, and creates a draft release, which the owner publishes;
+# - a tag with a pre-release part (v0.1.0-rc.1), a manual run with dry-run ticked, and every run outside witnyx/server
+#   (witnyx/cloud, a fork) are rehearsals: they publish nothing and keep the bundle as the workflow artifact
+#   server-release for 7 days.
+# A tag runs only when deploy/env.example, compose.demo.yaml's demo image and docs/releases/X.Y.Z.md name its version
+# (scripts/release-versions.sh); otherwise it stops before anything is built.
+# Release jobs restore no cache (no actions/cache, no cache: on setup-java or setup-node): a tag run can restore caches
+# that main's workflows wrote, and a poisoned entry would run inside the build whose output is signed and attested.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and test everything, publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# As in witnyx/witnyx's release.yml: with no cache, every Maven run downloads all of its dependencies from Maven
+# Central at once, and Central answers HTTP 429 to too many requests. These settings make Maven retry six times, 10 s x
+# n apart, or as long as a Retry-After header asks, and cut a stalled download after 60 s; scripts/mvn-retry.sh then
+# runs Maven again through Google's mirror of Central. Two sets of keys, because the runners' two Maven lines each read
+# their own (Resolver 2: aether.transport.http.*; Resolver 1.9: aether.connector.http.*).
+env:
+  MAVEN_OPTS: >-
+    -Daether.transport.http.retryHandler.count=6
+    -Daether.transport.http.retryHandler.interval=10000
+    -Daether.transport.http.requestTimeout=60000
+    -Daether.connector.http.retryHandler.count=6
+    -Daether.connector.http.retryHandler.interval=10000
+    -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503,504
+    -Daether.connector.requestTimeout=60000
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide what this run does
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          bash scripts/release-plan.sh > plan.txt
+          cat plan.txt >> "$GITHUB_OUTPUT"
+          { echo '## Release plan'; echo '```'; cat plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The tag's X.Y.Z, the part before any "-": v0.1.0-rc.1 rehearses 0.1.0, so the files must name 0.1.0.
+      - name: Check that the files name the tag's version
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: bash scripts/release-versions.sh "${VERSION%%-*}"
+      # Fail before anything is built. (A draft may be invisible to this read-only token; publish checks again.)
+      - name: Refuse to release a version twice
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.plan.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release $TAG exists already; a plain version is released once" >&2
+            exit 1
+          fi
+
+  # The web app, then the jar with it inside, tested; then LICENSE, NOTICE and the two SBOMs, which the Witnyx tool
+  # checks. The artifact server-build holds the jar, which the image jobs copy, and dist/, the release assets.
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      # witnyx 0.5.0, pinned by its index digest.
+      CHECK_IMAGE: ghcr.io/witnyx/witnyx@sha256:51d3fd225bc4c6ddc4d43e31ff3c07425acae55a02571108a5c0a22daffda851
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pnpm version comes from the packageManager field of web/package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      # Node 24, at least 24.15 (web/package.json's engines). setup-node caches npm by itself when a package.json names
+      # npm; none does, and the release says no outright.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '>=24.15.0 <25'
+          package-manager-cache: false
+      - name: Install, check, test and build the web app
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run check
+          pnpm --dir web test
+          pnpm --dir web run build
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Set the version from the tag
+        run: bash scripts/mvn-retry.sh -B org.codehaus.mojo:versions-maven-plugin:2.25.3:set "-DnewVersion=$VERSION" -DgenerateBackupPoms=false
+      # The tagged commit's time is the build time, so the jar is reproducible; it is also the SBOM's timestamp.
+      - name: Set the build time to the tagged commit's time
+        run: echo "BUILD_TIME=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - name: Build and test the jar and the SBOM (Testcontainers uses the runner's Docker)
+        run: bash scripts/mvn-retry.sh -B verify "-Dproject.build.outputTimestamp=$BUILD_TIME"
+      - name: Bundle LICENSE, NOTICE and the two SBOMs
+        run: |
+          JAR=target/witnyx-cloud.jar
+          # Maven copies web/dist only when it exists, so a jar without the web app would still start.
+          unzip -Z1 "$JAR" > jar-entries.txt
+          for entry in BOOT-INF/classes/static/index.html BOOT-INF/classes/static/.vite/license.md; do
+            grep -qxF "$entry" jar-entries.txt || { echo "the jar holds no $entry" >&2; exit 1; }
+          done
+          mkdir -p dist
+          cp LICENSE dist/
+          bash scripts/notice.sh build "$JAR" web/dist/.vite/license.md dist/NOTICE
+          # The SBOM's timestamp is the tagged commit's time, so a rebuild of the same tag gives the same file.
+          jq --arg created "$BUILD_TIME" '.metadata.timestamp = $created' target/witnyx-server-sbom.cdx.json > dist/witnyx-server-sbom.cdx.json
+          jq -e --arg v "$VERSION" '.metadata.component.name == "witnyx-server" and .metadata.component.version == $v and (.metadata.timestamp | test("^[0-9]{4}-"))' dist/witnyx-server-sbom.cdx.json
+          # pnpm names the web app 0.0.0 (web/package.json), with the run's time and a random serial number. Like the
+          # Java SBOM, the asset takes the release's version and the tagged commit's time, and a serial number made
+          # from the version, so that a rebuild of the same tag gives the same file.
+          pnpm --dir web sbom --sbom-format cyclonedx --prod > target/witnyx-server-web-sbom.cdx.json
+          serial=$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, sys.argv[1]))' \
+            "https://github.com/witnyx/server/releases/tag/v$VERSION/witnyx-server-web-sbom.cdx.json")
+          jq --arg v "$VERSION" --arg created "$BUILD_TIME" --arg serial "urn:uuid:$serial" '
+            .metadata.component["bom-ref"] as $old
+            | ("pkg:npm/witnyx-web@" + $v) as $ref
+            | .serialNumber = $serial
+            | .metadata.timestamp = $created
+            | .metadata.component.version = $v
+            | .metadata.component.purl = $ref
+            | .metadata.component["bom-ref"] = $ref
+            | .dependencies |= map(if .ref == $old then .ref = $ref else . end)' \
+            target/witnyx-server-web-sbom.cdx.json > dist/witnyx-server-web-sbom.cdx.json
+          jq -e --arg v "$VERSION" --arg created "$BUILD_TIME" '.bomFormat == "CycloneDX" and .metadata.component.name == "witnyx-web" and .metadata.component.version == $v and .metadata.timestamp == $created and (.serialNumber | test("^urn:uuid:[0-9a-f-]{36}$")) and (.components | length) > 0' dist/witnyx-server-web-sbom.cdx.json
+      - name: Check both SBOMs with the Witnyx tool
+        run: |
+          for sbom in witnyx-server-sbom.cdx.json witnyx-server-web-sbom.cdx.json; do
+            docker run --rm -v "$PWD/dist:/work:ro" "$CHECK_IMAGE" check "/work/$sbom" --fail-on exploited --no-agent
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-build
+          path: |
+            target/witnyx-cloud.jar
+            dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    name: image (${{ matrix.platform }})
+    needs: [plan, build]
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+      PLATFORM: ${{ matrix.platform }}
+      IMAGE: ghcr.io/witnyx/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-build
+          path: server-build
+      - name: Put the release jar and NOTICE where the Dockerfile reads them
+        run: |
+          mkdir -p target
+          cp server-build/target/witnyx-cloud.jar target/witnyx-cloud.jar
+          cp server-build/dist/NOTICE target/NOTICE
+      - name: Build the image for this runner's platform
+        run: |
+          docker buildx create --name witnyx-server --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --use
+          docker buildx build --platform "$PLATFORM" --build-arg "VERSION=$VERSION" --build-arg "REVISION=$GITHUB_SHA" \
+            --provenance=false --sbom=false --load -t witnyx-server:smoke .
+      - name: Check that the image holds the release's jar, LICENSE and NOTICE
+        run: |
+          id=$(docker create witnyx-server:smoke)
+          docker cp "$id:/usr/share/doc/witnyx-server" image-doc
+          docker cp "$id:/app/witnyx-cloud.jar" image-jar
+          docker rm "$id"
+          docs=$(cd image-doc && echo *)
+          [ "$docs" = "LICENSE NOTICE" ] || { echo "unexpected files in the image's doc folder: $docs" >&2; exit 1; }
+          cmp image-doc/LICENSE server-build/dist/LICENSE
+          cmp image-doc/NOTICE server-build/dist/NOTICE
+          cmp image-jar server-build/target/witnyx-cloud.jar
+      - name: Smoke-test the required settings, the example settings and the demo
+        env:
+          WITNYX_IMAGE: witnyx-server
+          APP_VERSION: smoke
+        run: |
+          bash deploy/smoke-test.sh required
+          bash deploy/smoke-test.sh example
+          bash deploy/smoke-test.sh demo
+      - name: Push the image by digest
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform "$PLATFORM" --build-arg "VERSION=$VERSION" --build-arg "REVISION=$GITHUB_SHA" \
+            --provenance=false --sbom=false \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" --metadata-file meta.json .
+          digest=$(jq -r '."containerimage.digest"' meta.json)
+          mkdir -p digests
+          touch "digests/${digest#sha256:}"
+          # What went to the registry must hold the jar the smoke tests ran.
+          id=$(docker create --platform "$PLATFORM" "$IMAGE@$digest")
+          docker cp "$id:/app/witnyx-cloud.jar" pushed-jar
+          docker rm "$id"
+          cmp pushed-jar server-build/target/witnyx-cloud.jar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH == 'true'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  bundle:
+    needs: [plan, build]
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-build
+          path: server-build
+      - name: Write SHA256SUMS over exactly the release assets
+        working-directory: server-build/dist
+        run: |
+          assets="witnyx-server-sbom.cdx.json witnyx-server-web-sbom.cdx.json LICENSE NOTICE"
+          for asset in $assets; do
+            test -s "$asset" || { echo "missing release asset: $asset" >&2; exit 1; }
+          done
+          files=(*)
+          if [ "${#files[@]}" -ne 4 ]; then echo "unexpected files in the bundle: ${files[*]}" >&2; exit 1; fi
+          # shellcheck disable=SC2086 # the list is split on purpose
+          sha256sum $assets > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          { echo "## Release bundle $VERSION"; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-release
+          path: server-build/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, bundle, image]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: v${{ needs.plan.outputs.version }}
+    steps:
+      # The checkout comes first, because it empties the workspace; the release notes start with its docs/releases/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse to release a version twice
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "release $TAG exists already; a plain version is released once" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-release
+          path: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign SHA256SUMS (keyless)
+        working-directory: dist
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          expected="LICENSE NOTICE SHA256SUMS witnyx-server-sbom.cdx.json witnyx-server-web-sbom.cdx.json"
+          files=$(export LC_ALL=C; echo *)
+          [ "$files" = "$expected" ] || { echo "unexpected files in the bundle: $files" >&2; exit 1; }
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/witnyx/server/.github/workflows/release.yml@refs/tags/v$VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+      - name: Record the build provenance of every asset
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp "docs/releases/$VERSION.md" notes.md
+          cat >> notes.md <<EOF
+
+          | File | What it is |
+          |---|---|
+          | \`witnyx-server-sbom.cdx.json\` | the SBOM of the server and its Java libraries (CycloneDX) |
+          | \`witnyx-server-web-sbom.cdx.json\` | the SBOM of the web app's packages (CycloneDX) |
+          | \`LICENSE\`, \`NOTICE\` | the licence and the third-party notices |
+          | \`SHA256SUMS\`, \`SHA256SUMS.sigstore.json\` | the checksums and their keyless Sigstore signature |
+
+          The SBOMs cover the server's Java and web dependencies, not the base image's OS packages.
+
+          Image: \`ghcr.io/witnyx/server:$VERSION\` (linux/amd64 and linux/arm64), signed with cosign. Check it:
+
+          \`\`\`sh
+          cosign verify ghcr.io/witnyx/server:$VERSION \\
+            --certificate-identity https://github.com/witnyx/server/.github/workflows/release.yml@refs/tags/v$VERSION \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify oci://ghcr.io/witnyx/server:$VERSION --repo witnyx/server
+          \`\`\`
+
+          Check a download (Linux shown; on macOS use \`shasum -a 256 --check --ignore-missing SHA256SUMS\`):
+
+          \`\`\`sh
+          sha256sum --check --ignore-missing SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \\
+            --certificate-identity https://github.com/witnyx/server/.github/workflows/release.yml@refs/tags/v$VERSION \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+          \`\`\`
+
+          How to run it: https://github.com/witnyx/server/blob/$TAG/docs/self-host.md
+          EOF
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Witnyx server $VERSION" --notes-file notes.md
+
+  image-manifest:
+    needs: [plan, image, bundle, publish]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      IMAGE: ghcr.io/witnyx/server
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Tag the two platforms as one image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$IMAGE:$VERSION exists already; a plain version is released once" >&2
+            exit 1
+          fi
+          refs=()
+          for digest in digests/*; do refs+=("$IMAGE@sha256:${digest#digests/}"); done
+          test "${#refs[@]}" -eq 2
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "${refs[@]}"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Sign the image (keyless)
+        run: |
+          cosign sign --yes --recursive "$IMAGE@$DIGEST"
+          cosign verify "$IMAGE@$DIGEST" \
+            --certificate-identity "https://github.com/witnyx/server/.github/workflows/release.yml@refs/tags/v$VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+      - name: Record the image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/witnyx/server
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true

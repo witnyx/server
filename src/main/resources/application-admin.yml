@@ -1,0 +1,41 @@
+# The one-shot "admin" service (ruling 8) runs with this profile, the application role's credentials and one
+# command as its arguments: AdminCommands runs the command, then the application exits with its code. No web
+# server and no jobs. No banner, and only warnings in the log, so standard output carries only the command's lines.
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+  # Migrations are the migrate service's work. The application role cannot even read Flyway's history table, and
+  # Flyway would stop the start-up trying, so it is off here.
+  flyway:
+    enabled: false
+
+logging:
+  level:
+    root: WARN
+    # evidence-check prints every problem itself, and standard output carries only the command's lines.
+    com.witnyx.cloud.evidence.EvidenceIntegrity: "OFF"
+    # dossier-export prints its one result line; the exporter and the assembler log nothing here either.
+    com.witnyx.cloud.dossier.DossierExporter: "OFF"
+    com.witnyx.cloud.dossier.DossierAssembler: "OFF"
+
+# Every scheduled job is off here. A job added later is turned off here too, as in application-migrate.yml.
+witnyx:
+  archiver:
+    enabled: false
+    run-on-start: false
+  anchor:
+    enabled: false
+  ledger:
+    enabled: false
+  radar:
+    enabled: false
+  # No alert emails either: the admin service has neither the acknowledge key nor the mail password.
+  alerts:
+    enabled: false
+  # No monthly summary either: it is an email too (plan C5B2).
+  summary:
+    enabled: false
+  # No web app or sign-in either: there is no web server here, and no client secret (plan C5A, amendment A9).
+  web:
+    enabled: false

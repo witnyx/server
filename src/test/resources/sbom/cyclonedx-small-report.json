@@ -1,0 +1,23 @@
+{
+  "schema": "https://witnyx.dev/schemas/report/v1.json",
+  "tool": {"name": "witnyx", "version": "0.4.0"},
+  "checkedAt": "2026-11-16T09:59:30Z",
+  "caller": {"type": "ci", "name": "github-actions", "detectedBy": "env:GITHUB_ACTIONS"},
+  "product": {"name": "shop-api", "version": "1.4.0"},
+  "sbom": {
+    "format": "cyclonedx",
+    "specVersion": "1.6",
+    "sha256": "25f0f653d9c9fb7a2e40b51c25915a17e4ce868168ed7137f0506555de042cce",
+    "componentCount": 3,
+    "notChecked": 3
+  },
+  "result": {"status": "incomplete", "complete": false, "failOn": ["exploited"], "triggeredBy": [], "exitCode": 0},
+  "summary": {"notAffected": 0, "pendingReview": 0},
+  "findings": [],
+  "dataSources": [
+    {"name": "osv", "status": "error", "message": "OSV could not be reached.", "required": true},
+    {"name": "cisa-kev", "status": "error", "message": "CISA KEV could not be reached.", "required": true}
+  ],
+  "nextActions": ["Run the check again when OSV and CISA KEV can be reached."],
+  "agentNotes": []
+}

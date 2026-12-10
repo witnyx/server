@@ -1,0 +1,8 @@
+# pnpm settings for the web app (plan C5A, ruling 19). pnpm 12 reads every setting except credentials from here.
+# Only versions published at least 14 days ago resolve.
+minimumReleaseAge: 20160
+# No dependency runs an install script.
+allowBuilds: {}
+# Packages may ship agent skills; none is linked.
+skills:
+  dirs: []

@@ -1,0 +1,43 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "shop-web",
+  "documentNamespace": "https://example.com/spdxdocs/shop-web-2.0.0",
+  "creationInfo": {
+    "creators": ["Tool: fixture-writer-1.0.0"],
+    "created": "2026-11-16T10:00:00Z"
+  },
+  "documentDescribes": ["SPDXRef-shop-web"],
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-shop-web",
+      "name": "shop-web",
+      "versionInfo": "2.0.0",
+      "downloadLocation": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-django",
+      "name": "Django",
+      "versionInfo": "4.2.0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:pypi/Django@4.2.0"}
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-angular-core",
+      "name": "@angular/core",
+      "versionInfo": "17.0.0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/%40angular/core@17.0.0"}
+      ]
+    }
+  ],
+  "relationships": [
+    {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-shop-web"},
+    {"spdxElementId": "SPDXRef-shop-web", "relationshipType": "DEPENDS_ON", "relatedSpdxElement": "SPDXRef-django"},
+    {"spdxElementId": "SPDXRef-shop-web", "relationshipType": "DEPENDS_ON", "relatedSpdxElement": "SPDXRef-angular-core"}
+  ]
+}

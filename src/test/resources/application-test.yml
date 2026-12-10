@@ -1,0 +1,133 @@
+# Overrides for the "test" profile (DatabaseTest activates it). Later tasks add their keys here.
+spring:
+  main:
+    banner-mode: off
+  # The same multipart limits as application.yml; the smaller test caps for parts are in witnyx.ingest.
+  servlet:
+    multipart:
+      max-file-size: 51MB
+      max-request-size: 60MB
+      file-size-threshold: 1MB
+      resolve-lazily: true
+  # No mail server in tests: the alert tests send to a LoopbackSmtp of their own.
+  mail:
+    host: ""
+
+witnyx:
+  artefacts:
+    dir: ${java.io.tmpdir}/witnyx-test-artefacts
+  ingest:
+    uploads-per-hour: 1000
+    max-sbom-bytes: 1048576
+    max-report-bytes: 262144
+    max-metadata-bytes: 65536
+  # The tests sign in, and send unknown keys, many times from 127.0.0.1, and set the clock back to the same instants,
+  # so one minute or hour never ends; the limits' own tests set low values of their own. The other limits are
+  # application.yml's.
+  limits:
+    sign-ins-per-minute: 1000000
+    failed-keys-per-hour: 1000000
+  archiver:
+    enabled: false
+    run-on-start: false
+    cron: "-"
+    stale-after: PT6H
+    sources: []
+  anchor:
+    enabled: false
+    cron: "-"
+    stale-after: PT1H
+    fallback-after: PT3H
+    attempts: 3
+    retry-delay: PT20S
+    providers: []
+  ledger:
+    enabled: false
+    build-cron: "-"
+    snapshot-cron: "-"
+    stale-after: PT23H
+    production-environments:
+      - production
+    # Tests build their own snapshotter on a loopback server. With the ledger jobs off, nothing asks this base.
+    osv:
+      enabled: true
+      base: http://127.0.0.1:1
+      batch-size: 1000
+      max-pages: 10
+      max-records: 20000
+      max-bytes: 33554432
+    # Tests build their own importers on a loopback server, as for OSV; no token.
+    github:
+      api-base: http://127.0.0.1:1
+      raw-base: http://127.0.0.1:1
+      token: ""
+      interval: PT0S
+      max-requests: 1000
+      kev-history:
+        enabled: true
+        repository: cisagov/kev-data
+        path: known_exploited_vulnerabilities.json
+        since: 2025-01-01T00:00:00Z
+        history-start: 2025-01-27T22:38:50Z
+        first-commit: 2dd57cfafb7bfc237b22d9cb0749fe44923d8c3f
+        max-bytes: 33554432
+      ghsa-history:
+        enabled: true
+        repository: github/advisory-database
+        max-advisories: 200
+        max-bytes: 4194304
+    # EUVD and NVD tests also build their own snapshotters on a loopback server, without waits or an NVD key.
+    euvd:
+      enabled: true
+      base: http://127.0.0.1:1
+      interval: PT0S
+      max-cves: 2000
+      max-bytes: 4194304
+    nvd:
+      enabled: true
+      base: http://127.0.0.1:1
+      api-key: ""
+      interval-without-key: PT0S
+      interval-with-key: PT0S
+      max-cves: 500
+      max-bytes: 8388608
+  # The radar job stays off in tests; the tests that need a run build the steps themselves, for tenants of their own.
+  radar:
+    enabled: false
+    cron: "-"
+    stale-after: PT50M
+  # Alerts stay off in tests; the tests that need them build their own properties with a key of their own.
+  alerts:
+    enabled: false
+    from: ""
+    ack-base-url: ""
+    ack-key: ""
+    ack-valid-for: P30D
+    max-attempts: 24
+    max-findings-per-message: 50
+  # The summary job stays off in tests; the tests that need a run build the job themselves, with a clock of their own.
+  summary:
+    enabled: false
+    cron: "-"
+    send-days: 7
+  # The web stays off in tests, and nothing reads a client secret from the environment; the web tests turn it on
+  # with settings of their own.
+  web:
+    enabled: false
+    base-url: ""
+    oidc:
+      issuer: ""
+      authorization-uri: ""
+      token-uri: ""
+      jwk-set-uri: ""
+      user-info-uri: ""
+      client-id: ""
+      client-secret: ""
+    exports-enabled: false
+  # Sign-up stays off in tests, as in application.yml; the sign-up tests turn it on with settings of their own.
+  signup:
+    enabled: false
+    max-workspaces: 25
+    max-per-day: 5
+    terms-version: ""
+    dpa-version: ""

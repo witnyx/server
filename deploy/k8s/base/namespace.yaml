@@ -1,0 +1,8 @@
+# Everything of the service in one namespace (plan K1, ruling R2). A proof or the restore drill renders the same
+# files into another one (WITNYX_NAMESPACE), and kustomize renames this object with them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: witnyx
+  labels:
+    app.kubernetes.io/part-of: witnyx

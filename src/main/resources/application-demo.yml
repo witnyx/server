@@ -1,0 +1,46 @@
+# The demo (plan M9c): its own throwaway database, sign-in and timestamps inside the app, and the feeds from a
+# recording inside the jar. compose.demo.yaml starts it. Nothing here calls out.
+witnyx:
+  web:
+    enabled: true
+    base-url: http://127.0.0.1:${WITNYX_DEMO_PORT:8080}
+    oidc:
+      issuer: http://127.0.0.1:${WITNYX_DEMO_PORT:8080}/demo/oidc
+      authorization-uri: http://127.0.0.1:${WITNYX_DEMO_PORT:8080}/demo/oidc/authorize
+      # Called by the app itself, inside its container: its own port, not the published one.
+      token-uri: http://127.0.0.1:${server.port:8080}/demo/oidc/token
+      jwk-set-uri: http://127.0.0.1:${server.port:8080}/demo/oidc/jwks
+      user-info-uri: ""
+      client-id: witnyx-demo
+      # Not a secret: the per-start code is the demo's only guard (ruling M9c-2).
+      client-secret: witnyx-demo-client
+    exports-enabled: false
+    operator-contact: ""
+    website-url: ""
+  signup:
+    enabled: false
+  alerts:
+    enabled: false
+  summary:
+    enabled: false
+  archiver:
+    run-on-start: false
+    cron: "-"
+    attempts: 1
+    sources:
+      - id: cisa-kev
+        url: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+        max-bytes: 33554432
+        items-pointer: /vulnerabilities
+        min-items: 1000
+  ledger:
+    snapshot-cron: "-"
+    euvd:
+      enabled: false
+    nvd:
+      interval-without-key: PT0S
+    github:
+      kev-history:
+        enabled: false
+      ghsa-history:
+        enabled: false

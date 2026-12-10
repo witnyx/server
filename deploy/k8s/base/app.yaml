@@ -1,0 +1,264 @@
+# The application (plan K1, ruling R4): exactly one pod, app-0, with two containers. app listens on 127.0.0.1:8080,
+# so nothing outside the pod reaches it; proxy runs the reviewed Caddyfile on port 8081, the pod's only port, behind
+# Traefik. Everything here is labelled component app, so deploy.sh applies it only after the migrations (ruling R11).
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: app
+spec:
+  clusterIP: None
+  ipFamilyPolicy: SingleStack
+  ipFamilies: [IPv4]
+  selector:
+    app.kubernetes.io/component: app
+  # The proxy only. The application's own port, 8080, is on no Service.
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: app
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: app
+spec:
+  serviceName: app
+  # One instance, always (spec section 3, item 1): sessions, the radar's and the summary's locks, the export limits
+  # and the caches live in its memory. A StatefulSet never starts a second pod while the first may still run.
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  # A new revision starts only when deploy.sh deletes the old pod, after the migrations have run.
+  updateStrategy:
+    type: OnDelete
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: app
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: witnyx
+        app.kubernetes.io/component: app
+    spec:
+      automountServiceAccountToken: false
+      # The environment is only what this file names: no variables for the namespace's Services.
+      enableServiceLinks: false
+      # The scheduler waits up to 90 s for a running job at shutdown; only after 120 s is the app killed.
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        # The image's user owns the artefacts volume. The kubelet sets its group once, on a new volume, and leaves
+        # the artefacts' own modes (0440) alone at every later start.
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+        # The proxy's own ports to the app (plan C5B1, R28): 64,512, not 28,232. Compose's other two are not needed:
+        # port 8081 is not privileged, and the proxy reaches the app on loopback, where the kernel's default
+        # net.ipv4.tcp_tw_reuse, 2, already lets a new connection reuse a port in TIME_WAIT. The kubelet would refuse
+        # the pod for that one anyway: it is not on its list of safe sysctls.
+        sysctls:
+          - name: net.ipv4.ip_local_port_range
+            value: "1024 65535"
+      containers:
+        - name: app
+          image: witnyx-cloud:unset
+          imagePullPolicy: Never
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://db:5432/witnyx
+            - name: SPRING_DATASOURCE_USERNAME
+              value: witnyx_app
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-app
+                  key: DB_APP_PASSWORD
+            - name: SPRING_FLYWAY_ENABLED
+              value: "false"
+            - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+              value: optional:file:/etc/witnyx/
+            # The five optional secrets (plans C2, C3 and C5A), unset while app-secrets lacks them. Only the app
+            # gets them, and it never logs them.
+            - name: WITNYX_GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: WITNYX_GITHUB_TOKEN
+                  optional: true
+            - name: WITNYX_NVD_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: WITNYX_NVD_API_KEY
+                  optional: true
+            - name: WITNYX_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: WITNYX_SMTP_PASSWORD
+                  optional: true
+            - name: WITNYX_ACK_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: WITNYX_ACK_KEY
+                  optional: true
+            - name: WITNYX_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: WITNYX_OIDC_CLIENT_SECRET
+                  optional: true
+            # Loopback only: the proxy in this pod is the one way in.
+            - name: SERVER_ADDRESS
+              value: 127.0.0.1
+            # Forwarded headers are believed from the proxy alone, which reaches the app on loopback (spec
+            # section 3, item 5).
+            - name: WITNYX_PROXY_ADDRESS
+              value: 127.0.0.1/32
+          # Compose's healthcheck, unchanged: the image has no curl or wget, so bash asks the readiness probe over
+          # /dev/tcp, and only HTTP 200 passes. The start may take 2 minutes, as compose's start_period. No liveness
+          # probe: compose restarts nothing that is unhealthy, and a restart would kill a running job.
+          startupProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  exec 3<>/dev/tcp/127.0.0.1/8080
+                  && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+                  && IFS= read -r -t 3 line <&3
+                  && case "$line" in "HTTP/1."*" 200 "*) exit 0 ;; *) exit 1 ;; esac
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  exec 3<>/dev/tcp/127.0.0.1/8080
+                  && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+                  && IFS= read -r -t 3 line <&3
+                  && case "$line" in "HTTP/1."*" 200 "*) exit 0 ;; *) exit 1 ;; esac
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # The heap (MaxRAMPercentage in the Dockerfile), the JVM's own memory and the files in /tmp all count
+          # against it (plan C5B1, amendment A11).
+          resources:
+            requests:
+              memory: 2Gi
+            limits:
+              memory: 2Gi
+          # It writes only to the artefacts volume and to /tmp: Tomcat's work folder, where uploads spool.
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: artefacts
+              mountPath: /var/lib/witnyx/artefacts
+            - name: app-config
+              mountPath: /etc/witnyx
+              readOnly: true
+        - name: proxy
+          image: caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf
+          imagePullPolicy: IfNotPresent
+          # The Kubernetes mode of the reviewed Caddyfile (ruling R5), exactly what ProxyTest runs: plain HTTP on
+          # port 8081, the application on loopback, forwarded headers believed from Traefik's pods only, and the
+          # client's address sent on as the one X-Forwarded-For.
+          env:
+            - name: SITE_ADDRESS
+              value: http://:8081
+            - name: UPSTREAM
+              value: 127.0.0.1:8080
+            # Caddy refuses an empty contact. A site address that starts with http:// never runs ACME, so this
+            # address, which can never be delivered to (RFC 2606), is never used.
+            - name: ACME_EMAIL
+              value: unused@example.invalid
+            # k3s's pod range, where Traefik's pods are. A cluster with another range changes it here and in
+            # ProxyTest.POD_RANGE.
+            - name: CADDY_SERVER_OPTIONS
+              value: |-
+                trusted_proxies static 10.42.0.0/16
+                trusted_proxies_strict
+                client_ip_headers X-Forwarded-For
+            - name: CADDY_UPSTREAM_OPTIONS
+              value: "header_up X-Forwarded-For {client_ip}"
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 256Mi
+          # Not root, no capabilities, as under compose.
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: proxy-caddyfile
+              mountPath: /etc/caddy
+              readOnly: true
+            - name: proxy-data
+              mountPath: /data
+            - name: proxy-config
+              mountPath: /config
+      volumes:
+        # Up to four upload bodies spool here; they count against the app's memory limit (plan C5B1, amendment A11).
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi
+        # The owner's settings folder (ruling R10). Without the ConfigMap the folder is empty and the defaults hold.
+        - name: app-config
+          configMap:
+            name: app-config
+            optional: true
+        - name: proxy-caddyfile
+          configMap:
+            name: proxy-caddyfile
+        # Caddy stores no certificate here: Traefik ends TLS.
+        - name: proxy-data
+          emptyDir:
+            medium: Memory
+        - name: proxy-config
+          emptyDir:
+            medium: Memory
+  volumeClaimTemplates:
+    - metadata:
+        name: artefacts
+        labels:
+          app.kubernetes.io/part-of: witnyx
+          app.kubernetes.io/component: app
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: witnyx-retain
+        resources:
+          requests:
+            storage: 10Gi

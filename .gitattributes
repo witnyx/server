@@ -1,0 +1,2 @@
+src/main/resources/demo/feeds/** -text
+src/main/resources/demo/sboms/** -text

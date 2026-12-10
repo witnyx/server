@@ -1,0 +1,22 @@
+{
+  "spdxVersion": "SPDX-2.1",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "legacy-app",
+  "documentNamespace": "https://example.com/spdxdocs/legacy-app-1.0.0",
+  "creationInfo": {
+    "creators": ["Tool: fixture-writer-1.0.0"],
+    "created": "2026-11-16T10:00:00Z"
+  },
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-lodash",
+      "name": "lodash",
+      "versionInfo": "4.17.20",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/lodash@4.17.20"}
+      ]
+    }
+  ]
+}

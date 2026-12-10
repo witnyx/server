@@ -1,0 +1,148 @@
+# Copy to deploy/config/application.yml on the server. It is read on top of the built-in defaults, and the app
+# starts with it unchanged: every block below is comment until you uncomment it.
+#
+# Anchors start once a primary timestamp provider is configured. Until then the app says so at start and keeps
+# the entries it will anchor later. To start them:
+#   1. Choose an RFC 3161 timestamp service whose terms of use allow this use, and read them first.
+#   2. Keep qualified: false, unless the service is a qualified eIDAS provider and says so.
+#   3. Put the service's CA certificate bundle (PEM) in deploy/config/ with mode 644, and name it in trust-pem as
+#      /etc/witnyx/<file name>. Tokens are checked against it, and a copy is stored with every anchor so it stays
+#      verifiable later. It is required for every provider, the fallbacks included: the app refuses to start
+#      without it.
+#   4. Uncomment the block below, replace the placeholders, and restart the app.
+# The guide's section "Timestamps" (docs/self-host.md#timestamps) has the steps.
+witnyx:
+  # anchor:
+  #   providers:
+  #   - name: interim-primary
+  #     url: https://tsa.example.invalid/tsr
+  #     qualified: false
+  #     role: primary
+  #     trust-pem: /etc/witnyx/interim-primary.pem  # required
+  #   # A fallback is optional, and needs the primary above.
+  #   # - name: interim-fallback
+  #   #   url: https://tsa2.example.invalid/tsr
+  #   #   qualified: false
+  #   #   role: fallback
+  #   #   trust-pem: /etc/witnyx/interim-fallback.pem  # required
+
+  # The known-when ledger (the guide's section "The first days", docs/self-host.md#the-first-days). Every key has a
+  # built-in default; uncomment only what you change, and restart the app. This file holds no secret: the GitHub
+  # token and the NVD API key come from deploy/.env.
+  # ledger:
+  #   # The deploy environments that count as production. The list replaces the default one, so keep production
+  #   # in it.
+  #   production-environments:
+  #     - production
+  #     - prod
+  #   # A switch and the budgets of the daily run for each source; these are the defaults. What a run leaves over
+  #   # its budget waits for the next day's run. enabled: false turns a source off, for example while it is broken
+  #   # upstream.
+  #   osv:
+  #     enabled: true
+  #     max-records: 20000
+  #   euvd:
+  #     enabled: true
+  #     max-cves: 2000
+  #   nvd:
+  #     enabled: true
+  #     max-cves: 500
+  #   github:
+  #     # GitHub API requests per run, for each of the two importers: the advisory history and then the KEV history
+  #     # each make up to this many in the same hour, so 50 means up to 100. Without a token GitHub allows 60 an
+  #     # hour, and past that the KEV history fetches nothing that day: set the token, or set 25 here. With a token
+  #     # (5,000 an hour), raise it, for example to 2000, so the first history imports finish sooner.
+  #     max-requests: 50
+  #     ghsa-history:
+  #       enabled: true
+  #       max-advisories: 200
+  #     kev-history:
+  #       enabled: true
+
+# Sign-in and the web app. The web app is off until you uncomment the block below, fill in your own values and
+# recreate the app: the guide's section "Sign-in and the web app" (docs/self-host.md#sign-in-and-the-web-app-optional)
+# says how to register the client at your OpenID Connect provider and where each value comes from. This file holds
+# no secret: the client secret comes only from WITNYX_OIDC_CLIENT_SECRET in deploy/.env. Replace every placeholder;
+# the .invalid names are not real.
+  # web:
+  #   enabled: true
+  #   # The address your browser shows for the web app: scheme, host and port, no path. The provider sends the browser
+  #   # back to <base-url>/login/oauth2/code/oidc. Over an SSH tunnel, http://localhost:8080; behind the TLS proxy,
+  #   # https://<your host>.
+  #   base-url: http://localhost:8080
+  #   oidc:
+  #     # Copied from the provider's discovery document, <issuer>/.well-known/openid-configuration: the app never
+  #     # asks the provider at start. The issuer exactly as the document gives it.
+  #     issuer: https://login.example.invalid
+  #     authorization-uri: https://login.example.invalid/oauth2/authorize
+  #     token-uri: https://login.example.invalid/oauth2/token
+  #     jwk-set-uri: https://login.example.invalid/oauth2/jwks
+  #     # Only for a provider that puts the email address in its UserInfo answer, not in the ID token.
+  #     # user-info-uri: https://login.example.invalid/oauth2/userinfo
+  #     client-id: witnyx-web
+  #     # No client-secret here: it comes only from WITNYX_OIDC_CLIENT_SECRET in deploy/.env.
+  #   # Dossier exports from the web app stay off until how a dossier is bound to its origin is decided; never set
+  #   # this to true before then. dossier-export works from the command line (docs/self-host.md#known-limits-in-010).
+  #   exports-enabled: false
+  #   # A website with your service's legal pages, if you publish them: scheme and host, no path. The web app's
+  #   # footer links to /legal/privacy, /legal/processing-agreement and /legal/sub-processors, which redirect to its
+  #   # service-privacy.html, processing-agreement.html and sub-processors.html. Leave this line out unless that
+  #   # website has those pages: without it the footer hides its legal links. www.example.invalid is a placeholder.
+  #   website-url: https://www.example.invalid
+  #   # Your address, shown to people who are not invited and when sign-up is full: one address of at most 254
+  #   # characters, no default. Anyone can read it from the server, so use a public address. Left out, the page
+  #   # names no address.
+  #   # operator-contact: owner@example.invalid
+
+# The email to you about each self-service sign-up, which this release leaves off
+# (docs/self-host.md#known-limits-in-010): leave it out. It goes out only while alerts are on.
+  # signup:
+  #   # One address of at most 254 characters, no default. Left out, no notice is sent and nothing is logged.
+  #   # notify-to: owner@example.invalid
+
+# Alert emails and their signed acknowledge links. Alerts are off until you uncomment the two blocks below, fill in
+# your own values, and recreate the app: the guide's section "Alert emails" (docs/self-host.md#alert-emails-optional)
+# says what to prepare first. This file holds no secret: the SMTP password and the acknowledge key come from
+# deploy/.env (WITNYX_SMTP_PASSWORD and WITNYX_ACK_KEY). Replace every placeholder; the .invalid names are not real.
+  # alerts:
+  #   enabled: true
+  #   # One address, at a domain whose SPF, DKIM and DMARC you set up at the mail provider. Its domain also ends
+  #   # the Message-ID of every email.
+  #   from: alerts@mail.example.invalid
+  #   # The public address of the acknowledge page: https, or http to a loopback host. Until the server is public
+  #   # (docs/self-host.md#make-it-public-tls), the page answers on loopback only, so links in emails open on the
+  #   # server only.
+  #   ack-base-url: https://app.example.invalid
+  #   # These three are the defaults; uncomment one only to change it.
+  #   # ack-valid-for: P30D
+  #   # max-attempts: 24
+  #   # max-findings-per-message: 50
+
+# The monthly summary by email. It goes out only while alerts are on too: from their sender address, through the
+# mail provider below. Nobody gets it until named, by the admin command summary-recipient-add or by the person's own
+# switch in the web app. Uncomment the block below and restart the app (docs/self-host.md#alert-emails-optional).
+  # summary:
+  #   enabled: true
+  #   # These two are the defaults; uncomment one only to change it. Each day at 06:05 UTC, on days 1 to 7 of a
+  #   # month (send-days, at most 28), last month's summary goes to each recipient who has not had it yet.
+  #   # cron: "0 5 6 * * *"
+  #   # send-days: 7
+
+# The mail provider. The application refuses to start with alerts on unless the host is set and TLS is required:
+# starttls.required true (the default, shown here), or ssl.enabled true, or protocol smtps. Plain SMTP is allowed to a
+# loopback host only.
+# spring:
+#   mail:
+#     host: smtp.example.invalid
+#     port: 587
+#     username: witnyx-alerts@mail.example.invalid
+#     properties:
+#       mail:
+#         smtp:
+#           starttls:
+#             required: true
+#     # A provider that serves implicit TLS on port 465 instead: change the port, add ssl, and leave the starttls
+#     # lines as they are or remove them.
+#     # port: 465
+#     # ssl:
+#     #   enabled: true

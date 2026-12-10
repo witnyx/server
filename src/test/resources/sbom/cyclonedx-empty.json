@@ -1,0 +1,16 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:0f6a2d1e-9c47-4b3a-8e15-6d2b7c9a4f10",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-16T10:00:00Z",
+    "component": {
+      "type": "application",
+      "bom-ref": "shop-api",
+      "name": "shop-api",
+      "version": "1.4.0"
+    }
+  },
+  "components": []
+}

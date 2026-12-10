@@ -1,0 +1,215 @@
+# One VM, one application instance (ruling 13), PostgreSQL beside it, and, once the owner goes public, a TLS proxy
+# in front (plan C5B1). Secrets come from deploy/.env.
+name: witnyx
+
+# Every service's Docker log rotates: at most 5 files of 10 MB each.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    restart: unless-stopped
+    logging: *logging
+    # The entrypoint starts as root to prepare the data folder, then runs PostgreSQL as its own user (plan C5B1,
+    # amendment A26). It keeps only what that needs: CHOWN for a new data folder, DAC_READ_SEARCH to look through
+    # an existing one, SETGID and SETUID to switch user. Without any one of them the database does not start.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: witnyx
+      POSTGRES_USER: witnyx_owner
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD in deploy/.env}
+      WITNYX_APP_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD in deploy/.env}
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./deploy/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U witnyx_owner -d witnyx"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # One-shot: applies the migrations with the owner's credentials, then exits. Only this service holds them.
+  migrate:
+    # The released image of APP_VERSION, pulled when it is not on this machine; WITNYX_IMAGE=witnyx-server runs a
+    # local build instead (deploy/env.example).
+    image: ${WITNYX_IMAGE:-ghcr.io/witnyx/server}:${APP_VERSION:?set APP_VERSION in deploy/.env}
+    restart: "no"
+    logging: *logging
+    # A file system it cannot write, no capabilities (plan C5B1, ruling 14). It writes nothing, but the application
+    # makes its artefact folders at start, so that folder is an empty tmpfs of the image's user.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/lib/witnyx/artefacts:size=1m,uid=10001,gid=10001,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: migrate
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/witnyx
+      SPRING_DATASOURCE_USERNAME: witnyx_owner
+      SPRING_DATASOURCE_PASSWORD: ${DB_OWNER_PASSWORD}
+      SPRING_FLYWAY_USER: witnyx_owner
+      SPRING_FLYWAY_PASSWORD: ${DB_OWNER_PASSWORD}
+
+  # Also runs the one-shot administration commands (plan C2, ruling 8), with the application role's credentials:
+  #   docker compose --env-file deploy/.env run --rm -T -e SPRING_PROFILES_ACTIVE=admin -e WITNYX_ALERTS_ENABLED=false -e WITNYX_GITHUB_TOKEN= -e WITNYX_NVD_API_KEY= -e WITNYX_SMTP_PASSWORD= -e WITNYX_ACK_KEY= -e WITNYX_OIDC_CLIENT_SECRET= app <command> <arguments>
+  # The five secrets are blanked there because the one-shot container reads deploy/.env like the app, and needs none.
+  # A command that writes a file, dossier-export (plan C4), also binds the owner's export folder at /exports:
+  #   docker compose --env-file deploy/.env run --rm -T -v /opt/witnyx/exports:/exports -e SPRING_PROFILES_ACTIVE=admin -e WITNYX_ALERTS_ENABLED=false -e WITNYX_GITHUB_TOKEN= -e WITNYX_NVD_API_KEY= -e WITNYX_SMTP_PASSWORD= -e WITNYX_ACK_KEY= -e WITNYX_OIDC_CLIENT_SECRET= app dossier-export <tenant-id> service <service-id> <from> <to> /exports/<name>.zip
+  #   (or: app dossier-export <tenant-id> vulnerability <identifier> /exports/<name>.zip)
+  # Those runs take this service's file system, tmpfs, capabilities and memory limit too.
+  app:
+    image: ${WITNYX_IMAGE:-ghcr.io/witnyx/server}:${APP_VERSION:?set APP_VERSION in deploy/.env}
+    restart: unless-stopped
+    # The scheduler waits up to 90 s for a running job at shutdown; only after 120 s is the app killed.
+    stop_grace_period: 120s
+    logging: *logging
+    # A file system it cannot write, no capabilities (plan C5B1, ruling 14). It writes only to the artefacts volume
+    # and to /tmp: Tomcat's work folder, where uploads spool (at most concurrent-uploads of 60 MB at once).
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # The heap (MaxRAMPercentage in the Dockerfile), the JVM's own memory and the files in /tmp all count against
+    # it (amendment A11; the numbers are in docs/ops/c5b1-runbook.md).
+    mem_limit: 2g
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/witnyx
+      SPRING_DATASOURCE_USERNAME: witnyx_app
+      SPRING_DATASOURCE_PASSWORD: ${DB_APP_PASSWORD}
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_CONFIG_ADDITIONAL_LOCATION: optional:file:/etc/witnyx/
+      # Optional keys for the ledger's sources (plan C2, rulings 22 and 23), from deploy/.env; empty when unset.
+      # Only the app gets them, and it never logs them.
+      WITNYX_GITHUB_TOKEN: ${WITNYX_GITHUB_TOKEN:-}
+      WITNYX_NVD_API_KEY: ${WITNYX_NVD_API_KEY:-}
+      # The mail provider's password and the key that signs acknowledge links (plan C3, rulings 12 and 17), from
+      # deploy/.env; empty while alerts are off. Only the app gets them, and it never logs them.
+      WITNYX_SMTP_PASSWORD: ${WITNYX_SMTP_PASSWORD:-}
+      WITNYX_ACK_KEY: ${WITNYX_ACK_KEY:-}
+      # The web sign-in's client secret at the OIDC provider (plan C5A, ruling 7), from deploy/.env; empty while the
+      # web app is off. Only the app gets it, and it never logs it.
+      WITNYX_OIDC_CLIENT_SECRET: ${WITNYX_OIDC_CLIENT_SECRET:-}
+      # Forwarded headers are believed from the proxy's address only (plan C5B1, amendment A2): the proxy's
+      # ipv4_address below, as a /32. Change both together; DeploymentFilesTest checks that they agree.
+      WITNYX_PROXY_ADDRESS: 172.31.255.2/32
+    volumes:
+      - artefacts:/var/lib/witnyx/artefacts
+      - ./deploy/config:/etc/witnyx:ro
+    networks:
+      - default
+      - edge
+    # Loopback only, for the SSH tunnel and the runbooks' checks; the public reaches the app through the proxy.
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      # The image has no curl or wget: bash asks the readiness probe over /dev/tcp, and only HTTP 200 is healthy.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          && IFS= read -r -t 3 line <&3
+          && case "$$line" in "HTTP/1."*" 200 "*) exit 0 ;; *) exit 1 ;; esac
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+      start_interval: 5s
+
+  # The TLS proxy (plan C5B1, rulings 3 and 14). It runs only in the profile "public": going public sets
+  # COMPOSE_PROFILES=public in deploy/.env, after the conditions of docs/ops/c5b1-runbook.md. It is the only service
+  # that publishes ports, on IPv4 only (amendment A1).
+  proxy:
+    image: caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf
+    profiles: [public]
+    restart: unless-stopped
+    logging: *logging
+    # Not root, no capabilities: the kernel lets any user bind 80 and 443 in this container (amendment A26).
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+      # Its own ports to the app (R28): a port closed with a request's body unsent waits a minute in TIME_WAIT. These
+      # let a new connection to the app reuse such a port after a second, and give it 64,512 ports, not 28,232. Both
+      # hold in this container's network only.
+      net.ipv4.tcp_tw_reuse: 1
+      net.ipv4.ip_local_port_range: "1024 65535"
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${WITNYX_PUBLIC_HOST:-}
+      ACME_EMAIL: ${WITNYX_ACME_EMAIL:-}
+    volumes:
+      - ./deploy/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - proxy-data:/data
+      - proxy-config:/config
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    networks:
+      edge:
+        ipv4_address: 172.31.255.2
+    healthcheck:
+      # Caddy answers /actuator itself with 404, without asking the app, so this checks that the site port serves
+      # TLS. -k: the certificate is checked from outside (docs/ops/c5b1-runbook.md); nothing secret is sent.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -sk -o /dev/null -w '%{http_code}' --resolve "$$SITE_ADDRESS:443:127.0.0.1"
+          "https://$$SITE_ADDRESS/actuator" | grep -qx 404
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+      start_interval: 5s
+
+networks:
+  # Between the proxy and the app only. The proxy keeps 172.31.255.2, outside ip_range, so no other container can
+  # take it (amendment A3). IPv4 only. The subnet must not overlap the provider's private networks or Docker's pools.
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.255.0/28
+          ip_range: 172.31.255.8/29
+
+# External, so that "docker compose down -v" can never delete the evidence or the certificates. Create them once
+# (runbook step 4; the proxy's in docs/ops/c5b1-runbook.md).
+volumes:
+  db-data:
+    external: true
+    name: ${WITNYX_DB_VOLUME:?set WITNYX_DB_VOLUME in deploy/.env}
+  artefacts:
+    external: true
+    name: ${WITNYX_ARTEFACTS_VOLUME:?set WITNYX_ARTEFACTS_VOLUME in deploy/.env}
+  # The proxy's certificates and its ACME account (amendment A20).
+  proxy-data:
+    external: true
+    name: ${WITNYX_PROXY_VOLUME:-}
+  # Caddy's own copy of its running configuration; nothing to keep.
+  proxy-config:

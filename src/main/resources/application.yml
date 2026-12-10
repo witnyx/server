@@ -1,0 +1,430 @@
+spring:
+  application:
+    name: witnyx-cloud
+  threads:
+    virtual:
+      enabled: true
+  # Spring Boot's own error answer, for a request no handler takes (Tomcat sends a TRACE there), never names the
+  # request's path: the path of an acknowledge link holds its token (plan C3, ruling 14). Boot's defaults already
+  # leave out the message, the stack trace and the exception.
+  web:
+    error:
+      include-path: never
+    # Spring Boot serves no static files of its own: WebAppRoutes serves the web app from witnyx.web.app-location
+    # (plan C5A, ruling 20 and amendment A21).
+    resources:
+      add-mappings: false
+  # No filter reads a form body on PUT, PATCH or DELETE (plan C5B1, ruling R1): Spring Boot's form content filter, on
+  # by default, read such a body whole into the heap at any address, before every limit, key and session check. No
+  # address takes a form on those methods, and Tomcat reads a form body only on POST.
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
+  # Application connections only (spec section 7, nothing stops silently): a statement is cancelled after
+  # 2 minutes, and a socket read that hears nothing for 5 minutes fails. Flyway connects as the owner on its own
+  # connection (spring.flyway.user), which has neither limit.
+  datasource:
+    hikari:
+      connection-init-sql: "SET statement_timeout = '120s'"
+      data-source-properties:
+        socketTimeout: 300
+  # At shutdown, a running job gets up to 90 s to finish (compose.yaml gives the app 120 s to stop).
+  task:
+    scheduling:
+      shutdown:
+        await-termination: true
+        await-termination-period: 90s
+  flyway:
+    locations: classpath:db/migration
+    placeholders:
+      app_role: ${WITNYX_DB_APP_ROLE:witnyx_app}
+  # Multipart uploads, which only POST /api/v1/deploys takes (ruling 10). Parsing is lazy: the server reads and
+  # spools the parts only when the controller asks for them, after it has checked the API key, the key's hourly
+  # uploads and the content type, so an upload without a valid key is refused before its parts are read. These
+  # limits are a backstop just above the per-part caps in witnyx.ingest, which the controller checks itself.
+  servlet:
+    multipart:
+      # Any one part: just above the 50 MiB SBOM cap.
+      max-file-size: 51MB
+      # The whole body: above the three caps together (50 MiB + 8 MiB + 64 KiB).
+      max-request-size: 60MB
+      # A part larger than this is written to a temporary file while it is read, not kept in memory.
+      file-size-threshold: 1MB
+      resolve-lazily: true
+  # The mail provider for alert emails (plan C3, rulings 11, 13 and 17), used only while witnyx.alerts.enabled
+  # is true. The provider (EU-hosted, a sub-processor) is the owner's choice. With alerts on, the application refuses
+  # to start if the host is empty, if the host is not a loopback name and none of these holds (starttls.required is
+  # true, spring.mail.ssl.enabled is true with the protocol smtp, or the protocol is smtps), or if connectiontimeout,
+  # timeout or writetimeout is missing for the protocol in use. Angus Mail reads mail.<protocol>.*, so the timeouts
+  # are set for smtp and for smtps alike: a send that hears nothing for 30 s fails and is tried again in a later run.
+  # The password comes from WITNYX_SMTP_PASSWORD and is never logged.
+  mail:
+    host: ""
+    port: 587
+    username: ""
+    password: ${WITNYX_SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 30000
+          timeout: 30000
+          writetimeout: 30000
+        smtps:
+          connectiontimeout: 30000
+          timeout: 30000
+          writetimeout: 30000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  # No mail health check: it would open an SMTP connection on every probe, and a mail provider that is down would
+  # mark the whole service down. An alert email that fails is tried again in a later run instead (ruling 10).
+  health:
+    mail:
+      enabled: false
+
+server:
+  shutdown: graceful
+  # Behind the TLS proxy (plan C5B1, ruling 4 and amendment A2). Tomcat's remote-IP valve takes the client's address
+  # from X-Forwarded-For, the scheme from X-Forwarded-Proto and the host from X-Forwarded-Host, so
+  # request.getRemoteAddr() is the client's address and request.isSecure() is true. It believes them only from the
+  # proxy's fixed address, WITNYX_PROXY_ADDRESS, a CIDR block with its prefix length (compose sets
+  # 172.31.255.2/32; a value without a slash would be read as a regular expression). Empty, the default, trusts no
+  # one: for an empty value Tomcat's RemoteIpValve.setInternalProxies sets both its pattern and its CIDR set to null,
+  # so the headers are ignored from every address. Never remove internal-proxies: Tomcat's own default trusts every
+  # private range, Docker's networks included, so any container could pose as any client.
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${WITNYX_PROXY_ADDRESS:}
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      # Never the port (ruling R11): Spring Boot's default port header is X-Forwarded-Port. Empty, the valve looks for
+      # a header with an empty name, which Tomcat refuses in a request, so the port follows the scheme: 443 for https.
+      port-header: ""
+    # The largest form body Tomcat reads in a request, and allocates up front (plan C5B1, ruling R2; Spring Boot's
+    # default is 2 MB). The web app's forms need under 500 bytes, but the limit also counts every multipart part
+    # without a file name, and the CLI sends the upload's metadata part without one (upload contract, version 1). So
+    # it stays above witnyx.ingest.max-metadata-bytes (64 KiB) plus 10 bytes: raise the two together.
+    max-http-form-post-size: 72KB
+  # The web app's session (plan C5A, ruling 5): a cookie only the server reads, sent only over HTTPS (browsers treat
+  # http://localhost as secure too), to this host and every path, never in a URL. SameSite is Lax, not Strict: the
+  # provider's redirect back to /login/oauth2/code/oidc is a cross-site navigation, and Strict would drop the cookie
+  # that holds the sign-in's state. A session ends after 8 hours without a request.
+  servlet:
+    session:
+      timeout: 8h
+      tracking-modes: cookie
+      cookie:
+        name: __Host-witnyx
+        http-only: true
+        secure: true
+        same-site: lax
+        path: /
+
+# Tomcat logs the first request line it cannot parse at INFO (later ones at DEBUG), quoting the request target, and
+# the target of an acknowledge link holds its token (plan C3, ruling 12). Its warnings and errors still show.
+logging:
+  level:
+    org.apache.coyote.http11.Http11Processor: WARN
+    # Spring Security names the request's address in its debug lines, and an acknowledge link's address holds its
+    # token (plan C5A, amendment A5): it logs at INFO and above, whatever the root level.
+    org.springframework.security: INFO
+    # Spring MVC logs each refusal it makes itself (a method or a Content-Type that no address takes) at WARN with the
+    # exception's message, which quotes the request: "Request method 'X' is not supported". Tomcat takes any token as a
+    # method, so anyone could write a line of their own (plan C5B1, ruling R12). Its page-not-found lines quote the
+    # method and the address. Only errors show; the answers do not change.
+    org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: ERROR
+    org.springframework.web.servlet.PageNotFound: ERROR
+
+witnyx:
+  artefacts:
+    dir: /var/lib/witnyx/artefacts
+  # The Ingest API, POST /api/v1/deploys (spec sections 8 and 9). A part over its cap is refused before it is read
+  # (ruling 10). Each API key may upload uploads-per-hour times in any rolling hour, counted in memory, so the
+  # count starts again after a restart (ruling 9).
+  ingest:
+    uploads-per-hour: 60
+    # 50 MiB (spec section 8)
+    max-sbom-bytes: 52428800
+    # 8 MiB
+    max-report-bytes: 8388608
+    # 64 KiB
+    max-metadata-bytes: 65536
+  # Limits per client address, and caps on the whole server (plan C5B1, rulings 5 to 7, amendments A6 to A10). The
+  # address is the one Tomcat's remote-IP valve gives (server.tomcat.remoteip above). Everything is counted in this
+  # one application's memory, so a restart starts every count again (ruling 17).
+  limits:
+    # Requests to the sign-in's start and callback that one address may make in a minute.
+    sign-ins-per-minute: 20
+    # Uploads with a well-formed key that is unknown or revoked that one address may make in an hour; past that, an
+    # upload from the address is refused 429 until the hour ends, unless its key was accepted in the last hour.
+    failed-keys-per-hour: 20
+    # Two gates for uploads (plan C5B1, rulings 7 and R6; UploadGate). The receiving gate is fixed: it takes at most 4
+    # uploads in all and 2 of one tenant, from the first read of the body, and refuses one more 429 at once; the CLI
+    # tries again. This setting is the size of the parse gate: uploads parsed at the same time across the server. An
+    # upload whose body has arrived waits up to 30 seconds for its turn, then gets its 429. One upload at the caps (a
+    # 50 MiB SBOM and an 8 MiB report) needs about 700 MiB of heap, so the 2 GiB container of compose.yaml parses one
+    # at a time (amendment A11). Raise it only with the container's memory: about 1 GiB more for each further upload.
+    concurrent-uploads: 1
+    # Sessions kept at once, the backstop for all sessions. At the cap, a sign-in's start is answered 503.
+    max-sessions: 5000
+    # Client addresses the per-address counts remember; past this, the oldest is forgotten.
+    tracked-addresses: 10000
+    # Sign-ins started and not yet finished, at once; one more start is answered 503.
+    pending-sign-ins: 1000
+    # Services one tenant may have (plan M9d, scan F13). Services cannot be deleted, so a tenant at the limit needs
+    # the operator to raise it. The service past it is answered 409 limit_reached, and the admin command
+    # service-create refuses it too.
+    services-per-tenant: 100
+    # Keys of one service that are not revoked. One more is answered 409 limit_reached until a key is revoked; the
+    # admin command key-create refuses it too (plan M9d, scan F14). CI needs one or two keys, and a rotation one more.
+    active-keys-per-service: 5
+    # New keys one tenant may make in any 24 hours, revoked ones included, counted in the database (plan M9d, scan
+    # F14). A revoked key stays in the table, so this bounds a create-and-revoke loop. The keys page lists the active
+    # keys and the 50 most recently revoked.
+    new-keys-per-day: 50
+    # Signed-in sessions one person may hold at once (plan M9d, scan F5). A sign-in past it ends the person's oldest
+    # session, so one account cannot fill max-sessions for everyone. A session also ends by its own timeout.
+    sessions-per-person: 5
+    # Entries of one tenant's evidence chain that one history read takes (plan M9d, scan F1). The web app's services
+    # and findings pages, the monthly summary and a dossier export read the whole chain into the heap. An entry takes
+    # about 3 KB, and a finding's entry also keeps its package URL, up to 2,048 characters, about 2.1 KB more. One read
+    # of this many entries therefore takes about 300 MB, and about 500 MB if every entry is a finding with a package
+    # URL of that length. The bound is per read, not per heap: reads that run at the same time, the cache, the summary
+    # and an export (which holds the chain twice) add up. Past it, the web app answers 503 history_too_large for that
+    # workspace, the summary skips it with a log line and an export is refused; other workspaces are not touched. The
+    # web's history cache keeps at most this many entries in all, least recently used workspaces first out. Raise it
+    # only with the heap.
+    max-history-entries: 100000
+  archiver:
+    enabled: true
+    run-on-start: true
+    # 01:15, 07:15, 13:15 and 19:15 UTC: one run follows ENISA's daily 07:00 UTC update (ruling 12).
+    cron: "0 15 1,7,13,19 * * *"
+    # A run skipped because the previous one is still going logs a warning, or an error once that run is older
+    # than this. It is a little under the six-hour schedule period, so the first scheduled run skipped behind a
+    # stuck one is always an error, never a warning by a few milliseconds.
+    stale-after: PT5H30M
+    attempts: 3
+    retry-delay: PT1M
+    user-agent: "witnyx-server (+https://github.com/witnyx/server)"
+    sources:
+      - id: enisa-kev
+        url: https://euvdservices.enisa.europa.eu/api/kev/dump
+        max-bytes: 33554432
+        items-pointer: ""
+        min-items: 1000
+      - id: cisa-kev
+        url: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+        max-bytes: 33554432
+        items-pointer: /vulnerabilities
+        min-items: 1000
+  anchor:
+    enabled: true
+    # Hourly at twenty past, so the snapshots taken at a quarter past are anchored five minutes later.
+    cron: "0 20 * * * *"
+    # As for the archiver: a little under the hourly period, so a run skipped behind a stuck one is an error.
+    stale-after: PT50M
+    fallback-after: PT3H
+    attempts: 3
+    retry-delay: PT20S
+    # No timestamp provider ships by default (ruling 9): until one is configured, the job logs
+    # "anchor: no primary timestamp provider configured" and does nothing. One entry looks like this:
+    #   - name: example-tsa                # 1 to 40 of [a-z0-9-], recorded with each anchor
+    #     url: https://tsa.example.eu/tsr  # where timestamp queries are posted
+    #     qualified: true                  # a qualified eIDAS provider; recorded with each anchor
+    #     role: primary                    # primary (exactly one) or fallback
+    #     trust-pem: /etc/witnyx/tsa/example-tsa.pem  # required: certificates the signer must chain to
+    providers: []
+  # The known-when ledger (spec section 6.3). Every fetch is recorded on the system chain first, and the builder
+  # derives observations from the recorded entries later, once per entry (rulings 16 and 25). The two jobs share
+  # one lock, so they never overlap (ruling 33).
+  ledger:
+    enabled: true
+    # Hourly at twenty to: after the archiver's snapshots at a quarter past and the anchor at twenty past.
+    build-cron: "0 40 * * * *"
+    # Daily at 02:50 UTC: OSV, then EUVD, NVD, GitHub advisory history and KEV history, then one build. Ten minutes
+    # after the 02:40 build, never in the same second; if that build is still going, the snapshot run waits up to
+    # 30 minutes for it, since a day's snapshot cannot be taken later.
+    snapshot-cron: "0 50 2 * * *"
+    # A run skipped because the other one is still going (a build at once, a snapshot run after its wait) logs a
+    # warning, or an error once that run is older than this. The daily snapshot run may take hours, so an hourly
+    # build behind it is only a warning at first.
+    stale-after: PT23H
+    # The deploy environments that count as production (ruling 19): a service's latest deploy event in one of these
+    # is what it runs in production. Each name matches the CLI's --env pattern, [a-z0-9][a-z0-9-]{0,31}.
+    production-environments:
+      - production
+    # OSV (ruling 18): once a day, every versioned package URL of a service's current production deploy is asked
+    # of OSV's batch query, batch-size per request. A result with a next page is asked again, up to max-pages
+    # rounds in all. A full record is fetched only for an (id, modified) pair not fetched before, at most
+    # max-records per run.
+    osv:
+      enabled: true
+      base: https://api.osv.dev
+      batch-size: 1000
+      max-pages: 10
+      max-records: 20000
+      # 32 MiB, for each answer and each record
+      max-bytes: 33554432
+    # Reconstructed history from git through GitHub's REST API (ruling 23): the commits of one file from api-base,
+    # and the file at each commit from raw-base. The token is optional (60 API requests an hour without one, 5,000
+    # with one); it is sent to api-base only, and never logged or recorded. Each importer makes at most max-requests
+    # API requests per run (raw files do not count), interval apart; a 403 or 429 ends its run, and the next daily
+    # run resumes.
+    github:
+      api-base: https://api.github.com
+      raw-base: https://raw.githubusercontent.com
+      token: ${WITNYX_GITHUB_TOKEN:}
+      interval: PT1S
+      max-requests: 50
+      # CISA KEV's catalog in git (ruling 24): a CVE is dated by the first version that lists it, or by its
+      # dateAdded when that is before history-start, the committer date of first-commit, the repository's first
+      # version. The oldest commit listed since "since" must be first-commit, or no version is fetched.
+      kev-history:
+        enabled: true
+        repository: cisagov/kev-data
+        path: known_exploited_vulnerabilities.json
+        since: 2025-01-01T00:00:00Z
+        history-start: 2025-01-27T22:38:50Z
+        first-commit: 2dd57cfafb7bfc237b22d9cb0749fe44923d8c3f
+        # 32 MiB, for each commits page and each version of the catalog (about 1.8 MB in November 2026)
+        max-bytes: 33554432
+      # GitHub advisories in git (ruling 20): the advisories of the latest OSV run, once per OSV modified value,
+      # at most max-advisories per run.
+      ghsa-history:
+        enabled: true
+        repository: github/advisory-database
+        max-advisories: 200
+        # 4 MiB, for each commits page and each version of an advisory file
+        max-bytes: 4194304
+    # EUVD (rulings 20 and 21): once a day, every CVE ID that the latest OSV answers name, as a listed ID or an
+    # alias, is searched for in EUVD, interval apart and at most max-cves per run, in ID order. The list is kept
+    # small because EUVD's API is slow for bulk use (spec section 6.3).
+    euvd:
+      enabled: true
+      base: https://euvdservices.enisa.europa.eu
+      interval: PT2S
+      max-cves: 2000
+      # 4 MiB, for each answer (a search answer is about 5 KB)
+      max-bytes: 4194304
+    # NVD (ruling 22): each of those CVE IDs is looked up once a day until NVD has published it (until the ledger
+    # holds an nvd observation of it): its record for the publication date and its change history for the dossier,
+    # at most max-cves CVEs per run, in ID order. NVD allows 5 requests per rolling 30 s without an API key and 50
+    # with one, hence the two intervals. The key is optional: empty means none. It is sent as the apiKey header and
+    # never logged.
+    nvd:
+      enabled: true
+      base: https://services.nvd.nist.gov
+      api-key: ${WITNYX_NVD_API_KEY:}
+      interval-without-key: PT6.5S
+      interval-with-key: PT0.7S
+      max-cves: 500
+      # 8 MiB, for each record and each history
+      max-bytes: 8388608
+  # The radar (plan C3, rulings 1, 3 and 8): for each tenant, the production deploys recorded since the last run close
+  # the findings they fixed or removed, each service's latest production deploy is matched against the ledger, and
+  # then the alert emails go out (while witnyx.alerts.enabled is true). Production environments are the ledger's.
+  radar:
+    enabled: true
+    # Hourly at five to: after the ledger build at twenty to, so each run sees the observations that build added, and
+    # away from the anchor at twenty past and the daily snapshot run at 02:50.
+    cron: "0 55 * * * *"
+    # As for the anchor: a little under the hourly period, so a run skipped behind a stuck one is an error.
+    stale-after: PT50M
+  # Alert emails and their signed acknowledge links (rulings 10 to 12). Off until the owner has a mail provider, a
+  # sender address, the public base URL of the acknowledge endpoint and a key. The key is at least 32 random bytes in
+  # base64 (WITNYX_ACK_KEY); changing it makes every link already sent stop working. It is never logged.
+  alerts:
+    enabled: false
+    from: ""
+    ack-base-url: ""
+    ack-key: ${WITNYX_ACK_KEY:}
+    # How long a link works from sending
+    ack-valid-for: P30D
+    # Sends tried per finding, recipient and reason
+    max-attempts: 24
+    max-findings-per-message: 50
+  # The monthly summary by email (plan C5B2, rulings 3, 8 and 9). Off by default. Each run on days 1 to send-days of a
+  # month sends last month's summary (UTC) to each of a tenant's named recipients who has not had it yet: at most one
+  # attempt a day for each person, whatever the cron, so an email that failed is tried again the next day, and one
+  # accepted or refused is not sent again. A month the service missed on all those days is not sent late, and a
+  # tenant created after a month gets no summary of it. It goes out only while alerts are on too, from their sender
+  # address and through the mail settings they check; with the summary on and alerts off, one warning at start says
+  # that no summary goes out.
+  summary:
+    enabled: false
+    # Daily at 06:05: after the radar's run at 05:55 and the anchor's at 05:20, and away from the archiver's at :15.
+    cron: "0 5 6 * * *"
+    # From 1 to 28, so the window fits every month
+    send-days: 7
+  # The web app and its sign-in through an OIDC provider (plan C5A, ruling 7). Off until the owner has registered this
+  # application with a provider: until then every address outside the upload, the acknowledge links and the health
+  # check answers 404. Turned on, base-url and every oidc setting but user-info-uri must be set. A setting that fails
+  # its check turns the web off, not the service (plan C5B1, ruling 12): the start-up log has one ERROR line naming
+  # the setting, never its value, and the web answers 404 as if it were off, while uploads, acknowledgements, health
+  # and the jobs keep working. A value that cannot be read at all (a malformed address, enabled: ture) still stops
+  # the whole service. base-url is the public address (https, or http to a loopback host); the provider sends the
+  # browser back to <base-url>/login/oauth2/code/oidc. The provider's endpoints are copied from its discovery
+  # document (<issuer>/.well-known/openid-configuration), so nothing asks the provider at start; user-info-uri is set
+  # only for a provider whose ID token lacks the email. The client secret comes from WITNYX_OIDC_CLIENT_SECRET
+  # only and is never logged.
+  web:
+    enabled: false
+    base-url: ""
+    oidc:
+      issuer: ""
+      authorization-uri: ""
+      token-uri: ""
+      jwk-set-uri: ""
+      user-info-uri: ""
+      client-id: ""
+      client-secret: ${WITNYX_OIDC_CLIENT_SECRET:}
+      # How long a call to the provider (the token request, its keys, UserInfo) may take to connect, and from
+      # sending it to the end of its answer (plan C5B1, ruling 8). Each must be from 1s to 2m; a call that takes
+      # longer fails the sign-in, and the browser lands on /?signin=failed.
+      connect-timeout: 5s
+      read-timeout: 10s
+    # Dossier exports from the web app stay off until the owner has decided how a dossier is bound to its origin
+    # (amendment A17); the admin command exports as before.
+    exports-enabled: false
+    # The website that holds the service's privacy notice, processing agreement and sub-processor list (plan C5B2,
+    # ruling 12): https (or http to a loopback host) with no path. /legal/privacy, /legal/processing-agreement and
+    # /legal/sub-processors answer 302 to its service-privacy.html, processing-agreement.html and sub-processors.html.
+    # Empty is no website: those addresses then answer 404. A value that fails its check turns the web off.
+    website-url: ""
+    # The address the web app shows where a person must write to the operator: "not invited" and "beta full" (plan
+    # M9b, ruling M9b-5). One email address of at most 254 characters; a value that fails its check turns the web
+    # off. Empty is none: the web app then says to ask the person who runs this server. GET /api/v1/instance serves
+    # it to anyone, so it is a public address.
+    operator-contact: ${WITNYX_WEB_OPERATOR_CONTACT:}
+    # Where the web app's index.html and files are: the jar's static/, where Maven copies web/dist (ruling 3).
+    app-location: classpath:/static/
+  # Self-service sign-up for the beta (plan M7; the clean-slate spec, section 8.4). Off until launch day. While it is
+  # on, a person whose sign-in carries a verified email address that no link and no invitation knows may create a
+  # workspace, after accepting the beta terms and the processing agreement in the versions set here, which must be the
+  # versions the website's two pages name. The caps are read at each sign-up: raise them with these settings and a
+  # restart, never a release. docs/ops/sign-up-runbook.md says how. The environment names are written out because
+  # Spring's own mapping of an environment variable cannot reach a name with a hyphen.
+  signup:
+    enabled: ${WITNYX_SIGNUP_ENABLED:false}
+    # Every tenant counts, the owner's own included. At the cap the page says the beta is full for now.
+    max-workspaces: ${WITNYX_SIGNUP_MAX_WORKSPACES:25}
+    # Sign-ups in the 24 hours up to each new one.
+    max-per-day: ${WITNYX_SIGNUP_MAX_PER_DAY:5}
+    # 1 to 40 letters, digits, dots, hyphens or underscores, starting with a letter or digit, such as 2027-01-15.
+    terms-version: ${WITNYX_SIGNUP_TERMS_VERSION:}
+    dpa-version: ${WITNYX_SIGNUP_DPA_VERSION:}
+    # Where the notice about each sign-up goes: one email address. Empty: no notice, and no log line.
+    notify-to: ${WITNYX_SIGNUP_NOTIFY_TO:}

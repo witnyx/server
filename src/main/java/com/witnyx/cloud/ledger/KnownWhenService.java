@@ -1,0 +1,247 @@
+package com.witnyx.cloud.ledger;
+
+import com.witnyx.cloud.ledger.KnownWhen.Sighting;
+import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
+import com.witnyx.core.sbom.Purl;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
+
+/**
+ * Known-when for a {@code purl@version} (spec section 6.3): "the earliest observation per source whose ranges include
+ * the version, plus the earliest observation marking it exploited. The grade is always shown." The rules, in order:
+ * <ol>
+ *   <li><b>Which vulnerabilities.</b> Only the sources with package ranges decide which vulnerabilities affect the
+ *       version: the {@code osv} and {@code ghsa} observations about the purl's package key ({@link PackageKey#of})
+ *       whose {@code affected} includes the version ({@link AffectedMatcher#affects}, ruling 26). Each one is judged
+ *       on its own range, so an old version of a GitHub advisory can list a version that today's OSV record no
+ *       longer does. A purl with no package key has no vulnerabilities.</li>
+ *   <li><b>One vulnerability, several records.</b> Those observations whose identifiers (record ID and aliases)
+ *       overlap are one vulnerability, and so are observations linked through others: when A shares an identifier
+ *       with C, and C with B, then A, B and C are one.</li>
+ *   <li><b>The other sources join by identifier.</b> The {@code cisa-kev}, {@code enisa-kev}, {@code euvd} and
+ *       {@code nvd} observations that share an identifier with a vulnerability's ranged observations join it; they
+ *       have no ranges, so this is how they count. The identifiers of every vulnerability are looked up at once. An
+ *       {@code osv} or {@code ghsa} observation found this way never joins: it is about another package, or its range
+ *       does not include the version. A joined observation's own aliases are added to the identifiers shown, but
+ *       nothing is looked up through them: the join is done once. Following aliases of aliases drifts to other
+ *       vulnerabilities, for example from an EUVD record that names a second CVE to that CVE's KEV listing. An
+ *       observation that shares identifiers with two vulnerabilities joins both and does not merge them.</li>
+ *   <li><b>Listed.</b> For each source, the earliest of the vulnerability's observations from it: by {@code as_of},
+ *       then by row ID (the row written first), whatever the grade. So a reconstructed date earlier than an observed
+ *       one wins, and its grade says it is reconstructed. That gives one sighting per source, in the order
+ *       {@code cisa-kev}, {@code enisa-kev}, {@code euvd}, {@code osv}, {@code ghsa}, {@code nvd}; a source with no
+ *       observation is absent.</li>
+ *   <li><b>Exploited.</b> The earliest observation, in the same order, from {@code cisa-kev} or {@code enisa-kev}
+ *       that marks the vulnerability exploited, of any grade; null when there is none. An ENISA-only listing counts.
+ *       EUVD's own exploited date is not a third source, because it comes from ENISA's list (ruling 27).</li>
+ *   <li><b>Order.</b> Vulnerabilities by their earliest listed {@code as_of}, then by their identifiers, sorted and
+ *       compared one by one.</li>
+ * </ol>
+ * Every sighting carries its grade, the SHA-256 of the stored document it was derived from, its history reference
+ * (for a reconstructed date) and the system-chain entry that recorded the document. So the dossier can cite each
+ * date, and anyone can check it against the archived and anchored bytes.
+ */
+@Service
+public class KnownWhenService {
+
+    /** The sources whose observations carry package ranges. */
+    private static final Set<String> RANGED = Set.of("osv", "ghsa");
+    /** The sources that join a vulnerability through its identifiers. */
+    private static final Set<String> JOINED = Set.of("cisa-kev", "enisa-kev", "euvd", "nvd");
+    /** The exploited lists (ruling 27). */
+    private static final Set<String> EXPLOITED = Set.of("cisa-kev", "enisa-kev");
+    /** The order of a vulnerability's sightings. */
+    private static final List<String> SOURCE_ORDER = List.of("cisa-kev", "enisa-kev", "euvd", "osv", "ghsa", "nvd");
+
+    /** By {@code as_of}, then by row ID: the order {@link LedgerStore} answers in. */
+    private static final Comparator<StoredObservation> EARLIEST = Comparator
+            .comparing((StoredObservation row) -> row.observation().asOf())
+            .thenComparingLong(StoredObservation::id);
+
+    private static final Comparator<Vulnerability> VULNERABILITY_ORDER = Comparator
+            .comparing(KnownWhenService::firstListed)
+            .thenComparing(Vulnerability::ids, KnownWhenService::compareIds);
+
+    private final LedgerStore ledger;
+
+    public KnownWhenService(LedgerStore ledger) {
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+    }
+
+    /**
+     * Known-when for {@code purl}, from the ledger tables: {@link #compute} with {@link LedgerStore#byPackage} and
+     * {@link LedgerStore#byIdentifiers}. A purl with no package key reads nothing.
+     *
+     * @throws IllegalArgumentException when the purl has no version
+     */
+    public KnownWhen knownWhen(Purl purl) {
+        requireVersion(purl);
+        Optional<String> packageKey = PackageKey.of(purl);
+        if (packageKey.isEmpty()) {
+            return new KnownWhen(purl.canonical(), List.of());
+        }
+        return compute(purl, ledger.byPackage(packageKey.get()), ledger::byIdentifiers);
+    }
+
+    /**
+     * Known-when for {@code purl} under the rules above, without the database.
+     *
+     * @param packageObservations the observations about the purl's package key, as {@link LedgerStore#byPackage}
+     *                            gives them; others are ignored
+     * @param byIdentifiers       the observations whose record ID or any alias is one of the given identifiers, as
+     *                            {@link LedgerStore#byIdentifiers} gives them; called at most once, and not at all
+     *                            when no range includes the version
+     * @throws IllegalArgumentException when the purl has no version
+     */
+    public static KnownWhen compute(Purl purl, List<StoredObservation> packageObservations,
+                                    Function<Collection<String>, List<StoredObservation>> byIdentifiers) {
+        String version = requireVersion(purl);
+        Objects.requireNonNull(packageObservations, "packageObservations");
+        Objects.requireNonNull(byIdentifiers, "byIdentifiers");
+        Optional<String> packageKey = PackageKey.of(purl);
+        if (packageKey.isEmpty()) {
+            return new KnownWhen(purl.canonical(), List.of());
+        }
+        List<Group> groups = new ArrayList<>();
+        for (StoredObservation row : packageObservations) {
+            Observation observation = row.observation();
+            if (RANGED.contains(observation.source()) && packageKey.get().equals(observation.packageKey())
+                    && AffectedMatcher.affects(observation.affected(), version, observation.packageKey())) {
+                group(groups, row);
+            }
+        }
+        if (groups.isEmpty()) {
+            return new KnownWhen(purl.canonical(), List.of());
+        }
+        Set<String> identifiers = new TreeSet<>();
+        for (Group group : groups) {
+            identifiers.addAll(group.ranged);
+        }
+        for (StoredObservation row : byIdentifiers.apply(Collections.unmodifiableSet(identifiers))) {
+            if (!JOINED.contains(row.observation().source())) {
+                continue;
+            }
+            for (Group group : groups) {
+                if (!Collections.disjoint(group.ranged, row.observation().aliases())) {
+                    group.join(row);
+                }
+            }
+        }
+        List<Vulnerability> vulnerabilities = new ArrayList<>(groups.size());
+        for (Group group : groups) {
+            vulnerabilities.add(group.vulnerability());
+        }
+        vulnerabilities.sort(VULNERABILITY_ORDER);
+        return new KnownWhen(purl.canonical(), vulnerabilities);
+    }
+
+    private static String requireVersion(Purl purl) {
+        Objects.requireNonNull(purl, "purl");
+        if (purl.version() == null || purl.version().isBlank()) {
+            throw new IllegalArgumentException("known-when needs a package URL with a version");
+        }
+        return purl.version();
+    }
+
+    /** Puts a ranged row into a new group with every group it shares an identifier with, which merges them. */
+    private static void group(List<Group> groups, StoredObservation row) {
+        Group merged = new Group();
+        merged.add(row);
+        for (Iterator<Group> it = groups.iterator(); it.hasNext(); ) {
+            Group group = it.next();
+            if (!Collections.disjoint(group.ranged, row.observation().aliases())) {
+                merged.absorb(group);
+                it.remove();
+            }
+        }
+        groups.add(merged);
+    }
+
+    private static Instant firstListed(Vulnerability vulnerability) {
+        Instant first = null;
+        for (Sighting sighting : vulnerability.listed()) {
+            if (first == null || sighting.asOf().isBefore(first)) {
+                first = sighting.asOf();
+            }
+        }
+        return first;
+    }
+
+    private static int compareIds(List<String> a, List<String> b) {
+        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+            int order = a.get(i).compareTo(b.get(i));
+            if (order != 0) {
+                return order;
+            }
+        }
+        return Integer.compare(a.size(), b.size());
+    }
+
+    private static Sighting sighting(StoredObservation row) {
+        Observation observation = row.observation();
+        return new Sighting(observation.source(), observation.recordId(), observation.grade(), observation.asOf(),
+                observation.artefactSha256(), observation.historyRef(), row.systemSeq());
+    }
+
+    /** One vulnerability while it is put together. */
+    private static final class Group {
+
+        /** The identifiers of its ranged rows: the other sources join through these only. */
+        private final Set<String> ranged = new HashSet<>();
+        /** Every identifier shown: the ranged rows' and the joined rows'. */
+        private final Set<String> shown = new TreeSet<>();
+        private final List<StoredObservation> rows = new ArrayList<>();
+
+        void add(StoredObservation row) {
+            ranged.addAll(row.observation().aliases());
+            join(row);
+        }
+
+        void absorb(Group other) {
+            ranged.addAll(other.ranged);
+            shown.addAll(other.shown);
+            rows.addAll(other.rows);
+        }
+
+        void join(StoredObservation row) {
+            shown.addAll(row.observation().aliases());
+            rows.add(row);
+        }
+
+        Vulnerability vulnerability() {
+            Map<String, StoredObservation> earliest = new HashMap<>();
+            StoredObservation exploited = null;
+            for (StoredObservation row : rows) {
+                Observation observation = row.observation();
+                earliest.merge(observation.source(), row, (a, b) -> EARLIEST.compare(a, b) <= 0 ? a : b);
+                if (observation.exploited() && EXPLOITED.contains(observation.source())
+                        && (exploited == null || EARLIEST.compare(row, exploited) < 0)) {
+                    exploited = row;
+                }
+            }
+            List<Sighting> listed = new ArrayList<>();
+            for (String source : SOURCE_ORDER) {
+                StoredObservation row = earliest.get(source);
+                if (row != null) {
+                    listed.add(sighting(row));
+                }
+            }
+            return new Vulnerability(List.copyOf(shown), listed, exploited == null ? null : sighting(exploited));
+        }
+    }
+}

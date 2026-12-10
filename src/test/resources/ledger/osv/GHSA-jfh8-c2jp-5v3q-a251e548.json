@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.2.0",
+  "id": "GHSA-jfh8-c2jp-5v3q",
+  "modified": "2022-02-08T20:31:56Z",
+  "published": "2021-12-10T00:40:56Z",
+  "aliases": [
+    "CVE-2021-44228"
+  ],
+  "summary": "Remote code injection in Log4j",
+  "affected": [
+    {
+      "package": {
+        "ecosystem": "Maven",
+        "name": "org.apache.logging.log4j:log4j-core"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "2.15.0"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "database_specific": {
+    "cwe_ids": [
+      "CWE-20",
+      "CWE-400",
+      "CWE-502"
+    ],
+    "severity": "CRITICAL",
+    "github_reviewed": true
+  }
+}

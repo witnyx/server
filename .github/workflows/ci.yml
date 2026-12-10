@@ -1,0 +1,82 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build and test (Testcontainers uses the runner's Docker)
+        run: mvn -B -ntp verify
+
+  # The shell scripts: ShellCheck, then each script's own test. notice.test.sh makes jars with the JDK's jar tool.
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: ShellCheck
+        run: shellcheck scripts/*.sh deploy/smoke-test.sh deploy/build-image.sh
+      - name: The scripts' tests
+        run: for t in scripts/*.test.sh; do bash "$t"; done
+
+  # A fresh install of this commit's image, three ways (plan M9d): the five required settings only, the example
+  # settings copied unchanged, and the demo. amd64 only; the release runs the same on both architectures.
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pnpm version comes from the packageManager field of web/package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      # Node 24, at least 24.15 (web/package.json's engines).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '>=24.15.0 <25'
+      - name: Build the web app
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build the jar, its NOTICE and the image (the build job runs the tests)
+        run: |
+          mvn -B -ntp -q package -DskipTests
+          bash scripts/notice.sh build target/witnyx-cloud.jar web/dist/.vite/license.md target/NOTICE
+          docker build --build-arg VERSION=ci -t witnyx-server:ci .
+      - name: Smoke-test the required settings, the example settings and the demo
+        env:
+          WITNYX_IMAGE: witnyx-server
+          APP_VERSION: ci
+        run: |
+          bash deploy/smoke-test.sh required
+          bash deploy/smoke-test.sh example
+          bash deploy/smoke-test.sh demo

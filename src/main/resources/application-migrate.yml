@@ -1,0 +1,25 @@
+# The one-shot "migrate" service (compose.yaml) runs with this profile and the owner's credentials:
+# Flyway applies the migrations, then the application exits. No web server, no jobs.
+spring:
+  main:
+    web-application-type: none
+
+witnyx:
+  archiver:
+    enabled: false
+    run-on-start: false
+  anchor:
+    enabled: false
+  ledger:
+    enabled: false
+  radar:
+    enabled: false
+  # No alert emails either: the migrate service has neither the acknowledge key nor the mail password.
+  alerts:
+    enabled: false
+  # No monthly summary either: it is an email too (plan C5B2).
+  summary:
+    enabled: false
+  # No web app or sign-in either: there is no web server here, and no client secret (plan C5A, amendment A9).
+  web:
+    enabled: false

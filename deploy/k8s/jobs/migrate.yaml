@@ -1,0 +1,81 @@
+# The migrations of one deploy (plan K1, rulings R1 and R11): compose's one-shot migrate service. deploy.sh puts the
+# whole image name, witnyx-cloud:<tag>, in place of the token below, deletes the last deploy's Job, applies
+# this one in the namespace and waits for it to complete; only then does the app change. It is outside the base
+# because a Job's pod template cannot change once the Job exists. Only it, the database and the ops jobs get the
+# owner's password.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: migrate
+spec:
+  # A failed migration is read and fixed, never tried again by itself.
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: witnyx
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: "@CLOUD_IMAGE@"
+          imagePullPolicy: Never
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: migrate
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://db:5432/witnyx
+            - name: SPRING_DATASOURCE_USERNAME
+              value: witnyx_owner
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-owner
+                  key: DB_OWNER_PASSWORD
+            - name: SPRING_FLYWAY_USER
+              value: witnyx_owner
+            - name: SPRING_FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-owner
+                  key: DB_OWNER_PASSWORD
+          # Compose sets no limit. Migrating a new database peaked at 189 MiB under this one (plan K1), so a deploy
+          # needs little memory beside the running app.
+          resources:
+            requests:
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+          # It writes nothing, but the application makes its artefact folders at start, so that folder is an empty
+          # memory volume, as compose's tmpfs.
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: artefacts
+              mountPath: /var/lib/witnyx/artefacts
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+        - name: artefacts
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

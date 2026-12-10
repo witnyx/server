@@ -1,0 +1,160 @@
+# The TLS proxy in front of the application (plan C5B1, ruling 3 and amendments A14 to A22). Compose runs it only
+# in the profile "public", once the owner goes public (docs/ops/c5b1-runbook.md). On Kubernetes it runs in the app
+# pod, in plain HTTP on port 8081 behind Traefik, which ends TLS (plan K1, ruling R5).
+#
+# Read from the environment:
+#   SITE_ADDRESS             the public host name (compose: WITNYX_PUBLIC_HOST in deploy/.env)
+#   ACME_EMAIL               the certificate contact (compose: WITNYX_ACME_EMAIL in deploy/.env)
+# and, for ProxyTest (compose sets none of them, and DeploymentFilesTest checks that):
+#   CADDY_TLS                "tls internal" for Caddy's own local certificate authority
+#   UPSTREAM                 where the application listens (default app:8080)
+#   UPSTREAM_HEADER_TIMEOUT  how long the application may take to start an answer (default 2m)
+#   UPLOAD_HEADER_TIMEOUT    the same for uploads (default 5m)
+# and, for the app pod on Kubernetes only (compose sets neither, and DeploymentFilesTest checks that):
+#   CADDY_SERVER_OPTIONS     server options, one per line: whose forwarded headers Caddy believes
+#   CADDY_UPSTREAM_OPTIONS   reverse_proxy options, one per line: what the application is sent as X-Forwarded-For
+# Both are empty by default, and then change nothing Caddy runs (ProxyTest checks that). The app pod also sets
+# SITE_ADDRESS to http://:8081, UPSTREAM to 127.0.0.1:8080, and ACME_EMAIL to unused@example.invalid, which can never
+# be delivered to: Caddy refuses an empty contact, and a site whose address starts with http:// never uses it.
+{
+	# Let's Encrypt only (A20): no second certificate authority receives the contact address.
+	email {$ACME_EMAIL}
+	cert_issuer acme
+
+	# Nothing configures Caddy at run time, so no admin endpoint.
+	admin off
+
+	# A request address can hold a secret (/ack/<token>, /login/oauth2/code/oidc?code=...), and Caddy's error and
+	# warning lines carry the whole request even with no access log. So every line the default logger writes
+	# loses the request's address, headers, host and method (the last two a client writes freely, R17), and keeps
+	# only the client's network (A16). Never set "debug", and never add an access log without this filter.
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>host delete
+				request>method delete
+				request>remote_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>client_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+			}
+		}
+	}
+
+	servers {
+		# HTTP/1.1 and HTTP/2 only: no HTTP/3, so no UDP port.
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			# The whole body of a 60 MB upload from a slow link.
+			read_body 10m
+			# From the end of the request's head to the end of the answer: the body, the work and the answer (A21).
+			write 10m
+			idle 2m
+		}
+		# The Kubernetes mode (R5): the app pod names the pod range here, where Traefik's pods are, so Caddy takes the
+		# client's address from their X-Forwarded-For and passes on their X-Forwarded-Proto and X-Forwarded-Host.
+		# Under compose it is empty, and Caddy believes no forwarded header.
+		{$CADDY_SERVER_OPTIONS:}
+	}
+}
+
+# The way to the application. {args[0]}: how long it may take to start an answer. {args[1]}: how long to keep
+# dialing it while it is not up; Caddy retries only a dial that failed, so nothing was sent (A22); 0s answers 502
+# at once.
+(app) {
+	reverse_proxy {$UPSTREAM:app:8080} {
+		lb_try_duration {args[1]}
+		# A streamed answer is passed on as it comes, never held.
+		flush_interval -1
+		# Caddy itself writes X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host; a client's own forwarding
+		# headers go no further (A18).
+		header_up -Via
+		header_up -X-Forwarded-Port
+		header_up -X-Forwarded-Prefix
+		header_up -Forwarded
+		header_up -X-Real-IP
+		# The Kubernetes mode (R5): the app pod sends the client's address that Caddy worked out as the only
+		# X-Forwarded-For. Given Traefik's list, the application would take its last address, a Traefik pod's, for
+		# the client's. Under compose it is empty, and Caddy writes X-Forwarded-For from the connection.
+		{$CADDY_UPSTREAM_OPTIONS:}
+		transport http {
+			dial_timeout 5s
+			response_header_timeout {args[0]}
+			# At most 256 connections to the application from each route, and all of them kept between requests
+			# (R28). A burst then waits here for a free connection instead of dialing one per request: Caddy closes a
+			# connection whose request body it has not finished sending, each closed one holds a port for a minute,
+			# and a burst ran out of ports. Each of the three routes has its own 256, so the application has at most
+			# 768 requests from the proxy at once, about 40 MiB of its heap at 50 KiB each, far below Tomcat's 8,192
+			# connections. The header timeout starts once a request has its connection, so the wait never counts
+			# against it.
+			max_conns_per_host 256
+			keepalive_idle_conns_per_host 256
+		}
+	}
+}
+
+{$SITE_ADDRESS} {
+	# Empty in production: automatic HTTPS, and HTTP is redirected with 308.
+	{$CADDY_TLS:}
+
+	# Every answer that passes through, uploads and acknowledge pages included. Spring writes no HSTS (A17); the
+	# application's own headers, such as Content-Security-Policy and Cache-Control, pass unchanged.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+		-Via
+	}
+
+	# Health is checked from inside the server only.
+	@actuator path /actuator /actuator/*
+	handle @actuator {
+		respond 404
+	}
+
+	# Tomcat drops a path parameter (";...") from each segment, so one could hide /actuator from the rule above (R18).
+	# The application uses none, and refuses a backslash or a control character as well, so the proxy refuses every
+	# path with one of them.
+	@hidden path_regexp [;\\\x00-\x1f]
+	handle @hidden {
+		respond 404
+	}
+
+	# Just above the application's 60 MB cap on an upload, so the proxy never refuses what the application takes; for
+	# the upload alone, a POST to exactly this path (R1). Every other method and path, under it too, gets 1 MiB.
+	@deploys {
+		method POST
+		path /api/v1/deploys
+	}
+	handle @deploys {
+		request_body {
+			max_size 61MiB
+		}
+		import app {$UPLOAD_HEADER_TIMEOUT:5m} 30s
+	}
+
+	# Only the web app's files are compressed: an answer that carries a secret, such as a new key, never is.
+	handle /assets/* {
+		request_body {
+			max_size 1MiB
+		}
+		encode zstd gzip
+		import app {$UPSTREAM_HEADER_TIMEOUT:2m} 0s
+	}
+
+	handle {
+		request_body {
+			max_size 1MiB
+		}
+		import app {$UPSTREAM_HEADER_TIMEOUT:2m} 0s
+	}
+}

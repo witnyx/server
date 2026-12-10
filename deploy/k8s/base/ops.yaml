@@ -1,0 +1,502 @@
+# The host's cron jobs as CronJobs (plan K1, rulings R12 and R13; spec section 6.8): the nightly backup and the three
+# daily checks of the C1, C2 and C3 runbooks, each the script of its own name in the ops image. All four run in UTC,
+# never two runs of one job at a time, and a failed run is not tried again: it stays a failed Job, which the
+# runbook shows how to see. A run that hangs is stopped at its deadline and fails too, so it cannot keep every later
+# run from starting.
+#
+# Each reads the database as its owner (Secret db-owner), the only readers of that password besides db and the
+# migrations (Global Constraints, item 2). freshness.sh takes SOURCES and ANCHORS_EXPECTED, ledger-check.sh
+# DAILY_SOURCES, and radar-check.sh ALERTS, MAX_ATTEMPTS and PRODUCTION, from the environment; unset, the runbooks'
+# values apply. To change one, add it to the container's env below as a literal, for example ANCHORS_EXPECTED: "yes"
+# once the first anchor exists, or ALERTS: "on" once alerts are enabled.
+#
+# k3s's network policy controller lets a new pod reach the database only once it has seen the pod, about 50 ms
+# after the pod starts, and each script connects at once. So each pod first runs wait-for-db, which asks the
+# database until it answers, for at most a minute. It needs no password.
+#
+# The ops image's base declares VOLUME /var/lib/postgresql, user 70's home folder. containerd gives a pod a
+# writable folder there, outside the read-only root, unless a volume of the pod covers it. So every container below
+# mounts the empty volume home there, read-only: the backup writes only its dumps, and the checks write nothing.
+#
+# The volume of the dumps. backup.sh deletes each dump on its seventh day, so the server keeps its dumps 7 days, as
+# the legal pages say. The storage class keeps the volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backups
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: backup
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: witnyx-retain
+  resources:
+    requests:
+      storage: 10Gi
+---
+# The ledger check and the radar check read the app's log through the Kubernetes API (ruling R13). Each has its own
+# account, which may read the log of app-0 and nothing else. A pod gets an account's token only by asking for it, as
+# these two checks' pods do.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ledger-check
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: ledger-check
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: radar-check
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: radar-check
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: read-app-log
+  labels:
+    app.kubernetes.io/part-of: witnyx
+rules:
+  - apiGroups: [""]
+    resources: [pods/log]
+    resourceNames: [app-0]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: read-app-log
+  labels:
+    app.kubernetes.io/part-of: witnyx
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: read-app-log
+# No namespace: kustomize writes the rendered account's own, whichever namespace it renders into. A written
+# witnyx would stay witnyx in a proof's or a drill's namespace, and bind no account there.
+subjects:
+  - kind: ServiceAccount
+    name: ledger-check
+  - kind: ServiceAccount
+    name: radar-check
+---
+# The nightly backup (C1 runbook step 9, C2 runbook step 9): the dump and its row counts, then the new artefacts, to
+# the EU storage under another account.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: backup
+spec:
+  schedule: "30 2 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: witnyx
+        app.kubernetes.io/component: backup
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: witnyx
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # The artefacts volume attaches to one node at a time, so the backup runs on the app's node.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: app
+                  topologyKey: kubernetes.io/hostname
+          # User 70 reads the key through the group 70 (fsGroup gives the Secret's files root:70, mode 0440) and the
+          # artefacts, which the app writes as 10001:10001 with mode 0440, through the group 10001.
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            runAsNonRoot: true
+            fsGroup: 70
+            fsGroupChangePolicy: OnRootMismatch
+            supplementalGroups: [10001]
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: wait-for-db
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  for try in $(seq 1 60); do pg_isready -q -h db -p 5432 -t 2 && exit 0; sleep 1; done;
+                  echo 'wait-for-db: FAILED: the database did not answer for a minute'; exit 1
+              resources:
+                requests:
+                  memory: 32Mi
+                limits:
+                  memory: 32Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          containers:
+            - name: backup
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command: ["/usr/local/bin/backup.sh"]
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: db-owner
+                      key: DB_OWNER_PASSWORD
+                - name: BACKUP_DESTINATION
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-target
+                      key: BACKUP_DESTINATION
+                - name: BACKUP_PORT
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-target
+                      key: BACKUP_PORT
+              resources:
+                requests:
+                  memory: 256Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: backup-target
+                  mountPath: /etc/witnyx-backup
+                  readOnly: true
+                - name: artefacts
+                  mountPath: /artefacts
+                  readOnly: true
+                - name: backups
+                  mountPath: /var/backups/witnyx
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          volumes:
+            # Only the key and the storage's host key ([host]:port form for a port other than 22). The two settings
+            # come in as variables.
+            - name: backup-target
+              secret:
+                secretName: backup-target
+                defaultMode: 0400
+                items:
+                  - key: id_ed25519
+                    path: id_ed25519
+                  - key: known_hosts
+                    path: known_hosts
+            # Read-only in the volume itself, so the kubelet never applies this pod's fsGroup to the evidence.
+            - name: artefacts
+              persistentVolumeClaim:
+                claimName: artefacts-app-0
+                readOnly: true
+            - name: backups
+              persistentVolumeClaim:
+                claimName: backups
+            - name: home
+              emptyDir: {}
+---
+# The daily freshness check (C1 runbook step 9.3): every source has a valid snapshot less than 7 hours old.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: freshness
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: freshness
+spec:
+  schedule: "0 8 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: witnyx
+        app.kubernetes.io/component: freshness
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: witnyx
+            app.kubernetes.io/component: freshness
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: wait-for-db
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  for try in $(seq 1 60); do pg_isready -q -h db -p 5432 -t 2 && exit 0; sleep 1; done;
+                  echo 'wait-for-db: FAILED: the database did not answer for a minute'; exit 1
+              resources:
+                requests:
+                  memory: 32Mi
+                limits:
+                  memory: 32Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          containers:
+            - name: freshness
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command: ["/usr/local/bin/freshness.sh"]
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: db-owner
+                      key: DB_OWNER_PASSWORD
+              resources:
+                requests:
+                  memory: 256Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          volumes:
+            - name: home
+              emptyDir: {}
+---
+# The daily ledger check (C2 runbook step 8.2): the ledger's sources, its builder and its log are up to date. One of
+# the two pods with a token: the account ledger-check's, to read the app's log.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ledger-check
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: ledger-check
+spec:
+  schedule: "5 8 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: witnyx
+        app.kubernetes.io/component: ledger-check
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: witnyx
+            app.kubernetes.io/component: ledger-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: ledger-check
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: wait-for-db
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  for try in $(seq 1 60); do pg_isready -q -h db -p 5432 -t 2 && exit 0; sleep 1; done;
+                  echo 'wait-for-db: FAILED: the database did not answer for a minute'; exit 1
+              resources:
+                requests:
+                  memory: 32Mi
+                limits:
+                  memory: 32Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          containers:
+            - name: ledger-check
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command: ["/usr/local/bin/ledger-check.sh"]
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: db-owner
+                      key: DB_OWNER_PASSWORD
+              resources:
+                requests:
+                  memory: 256Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          volumes:
+            - name: home
+              emptyDir: {}
+---
+# The daily radar check (C3 runbook step 8): the radar ran in the last 2 hours, remediation keeps up, and the radar
+# and the alerts logged no error; with ALERTS on, the alerts reached their recipients. The other pod with a token:
+# the account radar-check's, to read the app's log.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: radar-check
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: radar-check
+spec:
+  schedule: "10 8 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: witnyx
+        app.kubernetes.io/component: radar-check
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: witnyx
+            app.kubernetes.io/component: radar-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: radar-check
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: wait-for-db
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  for try in $(seq 1 60); do pg_isready -q -h db -p 5432 -t 2 && exit 0; sleep 1; done;
+                  echo 'wait-for-db: FAILED: the database did not answer for a minute'; exit 1
+              resources:
+                requests:
+                  memory: 32Mi
+                limits:
+                  memory: 32Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          containers:
+            - name: radar-check
+              image: witnyx-ops:unset
+              imagePullPolicy: Never
+              command: ["/usr/local/bin/radar-check.sh"]
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: db-owner
+                      key: DB_OWNER_PASSWORD
+              resources:
+                requests:
+                  memory: 256Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: home
+                  mountPath: /var/lib/postgresql
+                  readOnly: true
+          volumes:
+            - name: home
+              emptyDir: {}

@@ -1,0 +1,332 @@
+Witnyx server
+Copyright 2026 Deya Eddin
+
+Witnyx server is licensed under the Apache License, Version 2.0 (the file
+LICENSE).
+
+The container image of Witnyx server holds this file and LICENSE in
+/usr/share/doc/witnyx-server/, and the server's jar, /app/witnyx-cloud.jar.
+The jar holds:
+- the Java libraries listed below, each a whole jar in BOOT-INF/lib/ that keeps
+  its own licence and notice files (in its META-INF/) where it has them.
+  scripts/notice.sh checks that this file names every library there, by its
+  jar's name without the version;
+- the web app's bundle (BOOT-INF/classes/static/), with the shadcn/ui
+  components and the Tailwind CSS styles named below. The packages the bundle
+  holds, each with its licence text, follow this file in the image's NOTICE;
+- the demo's sample data (BOOT-INF/classes/demo/), described under "Data"
+  below.
+Each part keeps its own licence. The image's base layer,
+eclipse-temurin:25-jre-noble (Ubuntu and Eclipse Temurin's Java runtime), is
+not described here: its packages keep their own licences inside it.
+
+
+Java libraries
+==============
+
+Apache License, Version 2.0 (the same text as LICENSE):
+- Spring Framework: spring-aop, spring-beans, spring-context,
+  spring-context-support, spring-core, spring-expression, spring-jdbc,
+  spring-tx, spring-web and spring-webmvc. spring-core bundles ASM (BSD 3-Clause
+  License, below), CGLIB, JavaPoet and Objenesis (Apache-2.0); spring-aop
+  bundles the AOP Alliance interfaces (public domain, as the AOP Alliance
+  project states). Their terms are in each jar's META-INF/license.txt.
+- Spring Boot: spring-boot, spring-boot-actuator,
+  spring-boot-actuator-autoconfigure, spring-boot-autoconfigure,
+  spring-boot-flyway, spring-boot-health, spring-boot-http-converter,
+  spring-boot-jackson, spring-boot-jdbc, spring-boot-mail,
+  spring-boot-micrometer-metrics, spring-boot-micrometer-observation,
+  spring-boot-persistence, spring-boot-security,
+  spring-boot-security-oauth2-client, spring-boot-servlet, spring-boot-sql,
+  spring-boot-tomcat, spring-boot-transaction, spring-boot-web-server and
+  spring-boot-webmvc; and spring-boot-jarmode-tools, which Spring Boot's
+  packaging adds to every jar it builds.
+- Spring Security: spring-security-config, spring-security-core,
+  spring-security-crypto, spring-security-oauth2-client,
+  spring-security-oauth2-core, spring-security-oauth2-jose and
+  spring-security-web.
+- Apache Tomcat: tomcat-embed-core, tomcat-embed-el and tomcat-embed-websocket.
+  tomcat-embed-core also holds XML schemas (jakarta/servlet/resources/) under
+  terms of their own: 21 Java EE schemas under CDDL-1.1 or GPL-2.0 with the
+  Classpath exception, and 20 Jakarta EE schemas under EPL-2.0 or GPL-2.0 with
+  the Classpath exception. Their terms are in that jar's META-INF/LICENSE.
+- Jackson 2 and Jackson 3: jackson-annotations, jackson-core and
+  jackson-databind. Both jackson-core jars bundle FastDoubleParser and
+  Schubfach (MIT License, below).
+- Nimbus: nimbus-jose-jwt, oauth2-oidc-sdk, content-type and lang-tag.
+  nimbus-jose-jwt bundles gson and jcip-annotations (Apache-2.0).
+- JSON Smart: json-smart and accessors-smart
+- Flyway: flyway-core and flyway-database-postgresql
+- HikariCP
+- Micrometer: micrometer-commons, micrometer-core, micrometer-jakarta9 and
+  micrometer-observation
+- Apache Log4j API and its bridge to SLF4J: log4j-api and log4j-to-slf4j
+- Apache Commons Logging: commons-logging
+- SnakeYAML: snakeyaml
+- JSpecify: jspecify
+- JCIP annotations (a clean-room version): jcip-annotations
+- Witnyx core: witnyx-core, the same author's library. Its port of FIRST's
+  CVSS v4.0 calculator is under the BSD 2-Clause License (below).
+
+MIT License (the text is below):
+- SLF4J: slf4j-api and jul-to-slf4j
+  Copyright (c) 2004-2023 QOS.ch (slf4j-api)
+  Copyright (c) 2004-2022 QOS.ch Sarl (Switzerland) (jul-to-slf4j)
+- Checker Framework qualifiers: checker-qual
+  Copyright 2004-present by the Checker Framework developers
+- Bouncy Castle: bcprov-jdk18on, bcpkix-jdk18on and bcutil-jdk18on, under the
+  Bouncy Castle licence, which is the MIT License
+  Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc.
+  (https://www.bouncycastle.org)
+- FastDoubleParser and Schubfach, which both jackson-core jars bundle
+  Copyright (c) 2024 Werner Randelshofer, Switzerland (FastDoubleParser)
+  Copyright 2018-2020 Raffaello Giulietti (Schubfach)
+  The notices of the code FastDoubleParser ports, among them fast_float
+  (offered under the MIT License), are in those jars'
+  META-INF/FastDoubleParser-ThirdParty-LICENSE.
+
+BSD 2-Clause License (the text is below):
+- PostgreSQL JDBC driver: postgresql
+  Copyright (c) 1997, PostgreSQL Global Development Group
+  It bundles OnGres's scram-client and scram-common, Copyright (c) 2017 OnGres,
+  Inc., and saslprep and stringprep, Copyright (c) 2019 OnGres, Inc., under the
+  same licence; their licence files are in the jar's META-INF/licenses/.
+- The scoring tables and steps of FIRST's CVSS v4.0 reference calculator
+  (https://github.com/FIRSTdotorg/cvss-v4-calculator), ported to Java in the
+  class com.witnyx.core.checks.Cvss4 of witnyx-core
+  Copyright (c) 2023 FIRST.ORG, Inc., Red Hat, and contributors
+
+BSD 3-Clause License (the text is below):
+- ASM: asm, and the copy spring-core bundles
+  Copyright (c) 2000-2011 INRIA, France Telecom
+
+Public domain (CC0 1.0 Universal), or the BSD 2-Clause License (the text is
+below):
+- HdrHistogram, written by Gil Tene, Michael Barker and Matt Warren
+  Copyright (c) 2012, 2013, 2014, 2015, 2016 Gil Tene
+  Copyright (c) 2014 Michael Barker
+  Copyright (c) 2014 Matt Warren
+
+Eclipse Distribution License 1.0, a BSD 3-Clause licence (the text is below),
+both parts Copyright (c) 2018 Oracle and/or its affiliates. All rights reserved.
+- Jakarta Activation: jakarta.activation-api
+  (source: https://github.com/jakartaee/jaf-api)
+- Eclipse Angus Activation: angus-activation
+  (source: https://github.com/eclipse-ee4j/angus-activation)
+
+Eclipse Public License 2.0 (https://www.eclipse.org/legal/epl-2.0/), one of the
+licences each of these parts is offered under:
+- Logback: logback-classic and logback-core (EPL-2.0 or LGPL-2.1)
+  Source: https://github.com/qos-ch/logback
+- Jakarta Annotations: jakarta.annotation-api (EPL-2.0, or GPL-2.0 with the
+  Classpath exception)
+  Source: https://github.com/jakartaee/common-annotations-api
+- Jakarta Mail: jakarta.mail-api (EPL-2.0, GPL-2.0 with the Classpath
+  exception, or EDL-1.0)
+  Source: https://github.com/jakartaee/mail-api
+- Eclipse Angus Mail: angus-mail (EPL-2.0, GPL-2.0 with the Classpath
+  exception, or EDL-1.0)
+  Source: https://github.com/eclipse-ee4j/angus-mail
+These parts are distributed here in object code, their jars unchanged, under
+the Eclipse Public License 2.0. Their source code is available under that
+licence from the repositories above, and each released version's source as
+<name>-<version>-sources.jar beside its jar on Maven Central
+(https://repo1.maven.org/maven2/).
+
+
+The web app
+===========
+
+- shadcn/ui (https://github.com/shadcn-ui/ui): the 14 components in
+  web/src/components/ui/ (alert, badge, button, card, dialog, form, input,
+  label, select, separator, skeleton, switch, table and tabs), copied into this
+  repository. MIT License (the text is below).
+  Copyright (c) 2023 shadcn
+- Tailwind CSS (https://tailwindcss.com): the styles it generates into the
+  web app's stylesheet, which keeps its banner. MIT License (the text is
+  below).
+  Copyright (c) Tailwind Labs, Inc.
+- react-remove-scroll-bar 2.3.8
+  (https://github.com/theKashey/react-remove-scroll-bar), in the web app's
+  bundle. MIT License (the text is below).
+  Copyright (c) Anton Korzunov
+  Its package holds no licence file, so the list of the bundle's packages,
+  which follows, names it without the text.
+- The packages the web app's bundle holds, each with its licence text, follow
+  this file in the image's NOTICE.
+
+
+Data
+====
+
+A running server fetches its vulnerability data from the sources below (all but
+spring-petclinic) itself, and keeps what they answer in its own database. The
+image also ships recorded answers of OSV, the NVD and CISA's KEV list: the
+demo's recording, in the jar's BOOT-INF/classes/demo/feeds/, which
+BOOT-INF/classes/demo/SOURCES.md describes file by file. The terms pages below
+were read on 2026-12-05, when the recording was made.
+
+GitHub Advisory Database (https://github.com/github/advisory-database)
+- What: the GitHub advisories in OSV's answers (https://api.osv.dev), and the
+  git history of the database, read through GitHub's API.
+- Licence: CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Terms:
+  https://docs.github.com/en/github/site-policy/github-terms-for-additional-products-and-features#12-advisory-database
+- Attribution: the advisories in the demo's recording are from the GitHub
+  Advisory Database, https://github.com/github/advisory-database, under
+  CC-BY 4.0, recorded as OSV served them, unmodified.
+- Through OSV, a running server also receives records of OSV's other sources,
+  which have terms of their own. None of them is in the image.
+
+The NVD, the National Vulnerability Database (https://nvd.nist.gov)
+- What: CVE records and their change histories, from its API at
+  https://services.nvd.nist.gov.
+- Terms: https://nvd.nist.gov/developers/terms-of-use. Its notice, in its own
+  words:
+  "This product uses the NVD API but is not endorsed or certified by the NVD."
+
+CVE records, held in the NVD's answers
+- Terms: the CVE Terms of Use (SPDX cve-tou),
+  https://www.cve.org/Legal/TermsOfUse:
+  "CVE Usage: MITRE hereby grants you a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Common Vulnerabilities and Exposures (CVE™). Any copy you make for such purposes is authorized provided that you reproduce MITRE's copyright designation and this license in any such copy."
+  "ALL DOCUMENTS AND THE INFORMATION CONTAINED THEREIN PROVIDED BY MITRE ARE PROVIDED ON AN "AS IS" BASIS AND THE CONTRIBUTOR, THE ORGANIZATION HE/SHE REPRESENTS OR IS SPONSORED BY (IF ANY), THE MITRE CORPORATION, ITS BOARD OF TRUSTEES, OFFICERS, AGENTS, AND EMPLOYEES, DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTY THAT THE USE OF THE INFORMATION THEREIN WILL NOT INFRINGE ANY RIGHTS OR ANY IMPLIED WARRANTIES OF MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE."
+- MITRE's copyright designation:
+  "Copyright © 1999-2026, The MITRE Corporation. CVE is a trademark and the CVE logo is a registered trademark of The MITRE Corporation."
+
+CISA's Known Exploited Vulnerabilities catalog
+- What: the catalog,
+  https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json,
+  and its git history (https://github.com/cisagov/kev-data).
+- Licence: CC0 1.0 Universal
+  (https://creativecommons.org/publicdomain/zero/1.0/). No CISA logo and no
+  DHS seal is used.
+
+ENISA's EUVD, the European Union Vulnerability Database
+(https://euvdservices.enisa.europa.eu)
+- What: a running server searches EUVD for the CVE IDs that OSV's answers
+  name, and fetches ENISA's list of exploited vulnerabilities (/api/kev/dump).
+- Nothing from EUVD or ENISA is in the image or passed on by it. No data
+  licence was found for them, so this file claims no terms for them.
+
+spring-petclinic (https://github.com/spring-projects/spring-petclinic)
+- What: the demo's two SBOMs (BOOT-INF/classes/demo/sboms/) were made from two
+  of its commits by the CycloneDX Maven plugin. They list its dependencies,
+  with the licence each one declares, and hold none of their code.
+- Licence: the Apache License, Version 2.0.
+
+
+Licence texts
+=============
+
+The MIT License, as it applies to the MIT parts above:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The BSD 2-Clause License, as it applies to the BSD 2-Clause parts above (and
+to HdrHistogram, for those who take it under this licence):
+
+Copyright (c) 1997, PostgreSQL Global Development Group
+Copyright (c) 2017 OnGres, Inc.
+Copyright (c) 2019 OnGres, Inc.
+Copyright (c) 2023 FIRST.ORG, Inc., Red Hat, and contributors
+Copyright (c) 2012, 2013, 2014, 2015, 2016 Gil Tene
+Copyright (c) 2014 Michael Barker
+Copyright (c) 2014 Matt Warren
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+The BSD 3-Clause License, as it applies to ASM:
+
+Copyright (c) 2000-2011 INRIA, France Telecom
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holders nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGE.
+
+The Eclipse Distribution License 1.0, as it applies to the EDL-1.0 parts
+above:
+
+Copyright (c) 2018 Oracle and/or its affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+  - Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  - Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+  - Neither the name of the Eclipse Foundation, Inc. nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

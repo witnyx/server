@@ -1,0 +1,1663 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Witnyx liability evidence API",
+    "version": "1",
+    "description": "The web app's API. Every JSON answer is sent with Cache-Control: no-store. A change (POST, PUT or DELETE) needs the CSRF token, the value of the __Host-XSRF-TOKEN cookie, in the X-XSRF-TOKEN header, or in the _csrf field of a form. A method that a path does not offer is answered 405 method_not_allowed, and any answer can be 500 internal. The upload endpoint, POST /api/v1/deploys, is not described here."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "session": []
+    }
+  ],
+  "paths": {
+    "/api/v1/exports": {
+      "post": {
+        "operationId": "exports_export",
+        "tags": [
+          "exports"
+        ],
+        "requestBody": {
+          "description": "Form fields; the CSRF token goes in the _csrf field.",
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/busy_or_history_too_large_or_integrity"
+          }
+        }
+      }
+    },
+    "/api/v1/exports/availability": {
+      "get": {
+        "operationId": "exports_availability",
+        "tags": [
+          "exports"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportAvailability"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/findings": {
+      "get": {
+        "operationId": "findings_findings",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "service",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "open"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/history_too_large"
+          }
+        }
+      }
+    },
+    "/api/v1/findings/{findingId}": {
+      "get": {
+        "operationId": "findings_finding",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "findingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/history_too_large"
+          }
+        }
+      }
+    },
+    "/api/v1/instance": {
+      "get": {
+        "operationId": "instance_instance",
+        "tags": [
+          "instance"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "me_me",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/services": {
+      "get": {
+        "operationId": "services_services",
+        "tags": [
+          "services"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/history_too_large"
+          }
+        }
+      },
+      "post": {
+        "operationId": "services_add",
+        "tags": [
+          "services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewService"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "409": {
+            "$ref": "#/components/responses/name_taken_or_limit_reached"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}": {
+      "get": {
+        "operationId": "services_service",
+        "tags": [
+          "services"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/history_too_large"
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}/alert-subscription": {
+      "delete": {
+        "operationId": "services_unsubscribe",
+        "tags": [
+          "services"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      },
+      "put": {
+        "operationId": "services_subscribe",
+        "tags": [
+          "services"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}/keys": {
+      "get": {
+        "operationId": "keys_list",
+        "tags": [
+          "keys"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      },
+      "post": {
+        "operationId": "keys_create",
+        "tags": [
+          "keys"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewKeyView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "409": {
+            "$ref": "#/components/responses/limit_reached"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}/keys/{prefix}": {
+      "delete": {
+        "operationId": "keys_revoke",
+        "tags": [
+          "keys"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/services/{serviceId}/timeline": {
+      "get": {
+        "operationId": "services_timeline",
+        "tags": [
+          "services"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/history_too_large"
+          }
+        }
+      }
+    },
+    "/api/v1/signup": {
+      "get": {
+        "operationId": "signUp_terms",
+        "tags": [
+          "signup"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignUpTerms"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      },
+      "post": {
+        "operationId": "signUp_create",
+        "tags": [
+          "signup"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/bad_request"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "409": {
+            "$ref": "#/components/responses/beta_full_or_sign_in_again_or_versions_changed"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/api/v1/summary-subscription": {
+      "delete": {
+        "operationId": "summarySubscription_unsubscribe",
+        "tags": [
+          "summarysubscription"
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      },
+      "put": {
+        "operationId": "summarySubscription_subscribe",
+        "tags": [
+          "summarysubscription"
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/csrf"
+          },
+          "406": {
+            "$ref": "#/components/responses/not_acceptable"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApiErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "ApiErrorBody": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "DeployView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "sbomFormat": {
+            "type": "string"
+          },
+          "components": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "report": {
+            "type": "boolean"
+          },
+          "apiKeyPrefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "environment",
+          "event",
+          "commit",
+          "reportedAt",
+          "sbomFormat",
+          "components",
+          "report",
+          "apiKeyPrefix"
+        ]
+      },
+      "EnvironmentView": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "lastDeployAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastDeploySeq": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name",
+          "lastDeployAt",
+          "lastDeploySeq"
+        ]
+      },
+      "ExportAvailability": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "ExportForm": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "vulnerability": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ]
+      },
+      "FindingDetail": {
+        "type": "object",
+        "properties": {
+          "finding": {
+            "$ref": "#/components/schemas/FindingSummary"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingEvent"
+            }
+          },
+          "knownWhen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnownWhenView"
+            }
+          },
+          "response": {
+            "$ref": "#/components/schemas/ResponseView"
+          }
+        },
+        "required": [
+          "finding",
+          "events",
+          "knownWhen",
+          "response"
+        ]
+      },
+      "FindingEvent": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string"
+          },
+          "actorKind": {
+            "type": "string"
+          },
+          "actorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "recordedAt",
+          "type",
+          "actorKind",
+          "actorName",
+          "detail"
+        ]
+      },
+      "FindingList": {
+        "type": "object",
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingSummary"
+            }
+          }
+        },
+        "required": [
+          "findings"
+        ]
+      },
+      "FindingSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serviceName": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "packageUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "exploited": {
+            "type": "boolean"
+          },
+          "notAffected": {
+            "type": "boolean"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "serviceId",
+          "serviceName",
+          "environment",
+          "ids",
+          "packageUrl",
+          "state",
+          "exploited",
+          "notAffected",
+          "openedAt",
+          "closedAt"
+        ]
+      },
+      "GapView": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "environment",
+          "event",
+          "commit",
+          "failedAt",
+          "reason"
+        ]
+      },
+      "InstanceView": {
+        "type": "object",
+        "properties": {
+          "operatorContact": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "legalPages": {
+            "type": "boolean"
+          },
+          "demo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operatorContact",
+          "legalPages",
+          "demo"
+        ]
+      },
+      "KeyList": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyView"
+            }
+          }
+        },
+        "required": [
+          "keys"
+        ]
+      },
+      "KeyView": {
+        "type": "object",
+        "properties": {
+          "prefix": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "prefix",
+          "createdAt",
+          "revokedAt"
+        ]
+      },
+      "KnownWhenView": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dayPrecision": {
+            "type": "boolean"
+          },
+          "grade": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "at",
+          "dayPrecision",
+          "grade"
+        ]
+      },
+      "MeView": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/TenantView"
+          },
+          "monthlySummary": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity",
+          "displayName",
+          "tenant",
+          "monthlySummary"
+        ]
+      },
+      "NewKeyView": {
+        "type": "object",
+        "properties": {
+          "prefix": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "prefix",
+          "key",
+          "createdAt"
+        ]
+      },
+      "NewService": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "NewWorkspace": {
+        "type": "object",
+        "properties": {
+          "workspaceName": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "termsVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dpaVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "workspaceName",
+          "displayName",
+          "termsVersion",
+          "dpaVersion"
+        ]
+      },
+      "ResponseView": {
+        "type": "object",
+        "properties": {
+          "firstAlertAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "acknowledgedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "timeToAcknowledge": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeToFix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "firstAlertAt",
+          "acknowledgedAt",
+          "closedAt",
+          "timeToAcknowledge",
+          "timeToFix"
+        ]
+      },
+      "ServiceDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "openFindings": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentView"
+            }
+          },
+          "alerts": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "openFindings",
+          "environments",
+          "alerts"
+        ]
+      },
+      "ServiceList": {
+        "type": "object",
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceSummary"
+            }
+          }
+        },
+        "required": [
+          "services"
+        ]
+      },
+      "ServiceSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "openFindings": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentView"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "openFindings",
+          "environments"
+        ]
+      },
+      "SignUpTerms": {
+        "type": "object",
+        "properties": {
+          "termsUrl": {
+            "type": "string"
+          },
+          "termsVersion": {
+            "type": "string"
+          },
+          "dpaUrl": {
+            "type": "string"
+          },
+          "dpaVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "termsUrl",
+          "termsVersion",
+          "dpaUrl",
+          "dpaVersion"
+        ]
+      },
+      "TenantView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Timeline": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineEvent"
+            }
+          },
+          "nextBefore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "events",
+          "nextBefore"
+        ]
+      },
+      "TimelineEvent": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "deploy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GapView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "seq",
+          "recordedAt",
+          "kind",
+          "deploy",
+          "gap"
+        ]
+      }
+    },
+    "responses": {
+      "bad_request": {
+        "description": "The error answer; its code is bad_request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "beta_full_or_sign_in_again_or_versions_changed": {
+        "description": "The error answer; its code is beta_full or sign_in_again or versions_changed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "busy_or_history_too_large_or_integrity": {
+        "description": "The error answer; its code is busy or history_too_large or integrity.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "csrf": {
+        "description": "The error answer; its code is csrf.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "history_too_large": {
+        "description": "The error answer; its code is history_too_large.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "internal": {
+        "description": "The error answer; its code is internal.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "limit_reached": {
+        "description": "The error answer; its code is limit_reached.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "name_taken_or_limit_reached": {
+        "description": "The error answer; its code is name_taken or limit_reached.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "not_acceptable": {
+        "description": "The error answer; its code is not_acceptable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "not_found": {
+        "description": "The error answer; its code is not_found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "unauthenticated": {
+        "description": "The error answer; its code is unauthenticated.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-witnyx"
+      }
+    }
+  }
+}

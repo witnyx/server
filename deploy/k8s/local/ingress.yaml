@@ -1,0 +1,23 @@
+# The local run's one Ingress (plan K1, ruling R17): plain HTTP from k3d's Traefik to the app pod's proxy, for the
+# host app.localhost only, which never leaves the Mac. deploy/k8s/local/run.sh applies it into the service's namespace
+# after the deploy, to check the proxy's answers through Traefik. It is not part of the base or of an overlay: plan K4
+# writes the real Ingresses, with TLS. The namespace comes from kubectl apply -n.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app-local
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: app.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app
+                port:
+                  name: http

@@ -1,0 +1,12 @@
+target/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+deploy/.env
+deploy/config/application.yml
+deploy/config/*.pem
+deploy/k8s/secrets.env
+web/node_modules/
+web/dist/
+web/.tanstack/

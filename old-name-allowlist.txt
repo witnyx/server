@@ -1,0 +1,2 @@
+# Witnyx clean slate (spec D4): the only file that may name the old product.
+docs/HISTORY.md

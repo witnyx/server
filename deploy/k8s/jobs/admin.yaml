@@ -1,0 +1,156 @@
+# One administration command (plan C2, ruling 8; plan K1, ruling R14): compose's one-shot
+#   docker compose run --rm -T -e SPRING_PROFILES_ACTIVE=admin -e WITNYX_ALERTS_ENABLED=false (the five secrets
+#   blanked) app <command> <arguments>
+# as a pod. admin.sh puts 8 random hex characters in place of the token in the name, the app's whole image name,
+# witnyx-cloud:<tag>, in place of the token in the image line and the command with its arguments in place of the
+# token in the args line, creates the pod in the namespace, and deletes it once the command has ended. It knows the
+# name before the pod exists, so a signal during the create still deletes the pod. Without ADMIN_EXPORT_TO it first
+# drops every line that ends with the comment "with ADMIN_EXPORT_TO", so the pod has no /exports, and a command that
+# would write a file there fails before it records anything. Like the migrations, it is outside the base: each command
+# is a pod of its own.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: admin-@SUFFIX@
+  labels:
+    app.kubernetes.io/part-of: witnyx
+    app.kubernetes.io/component: admin
+spec:
+  restartPolicy: Never
+  # A pod that admin.sh could not delete ends by itself after 6 hours.
+  activeDeadlineSeconds: 21600
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  # The artefacts volume attaches to one server at a time, so the pod runs on app-0's node, as the backup does.
+  affinity:
+    podAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: app
+          topologyKey: kubernetes.io/hostname
+  initContainers:
+    # The command, as compose runs it in the app service: the application role, the admin profile, the app's
+    # environment with the five secrets blank and alerts off, its read-only root, /tmp and memory limit, and its
+    # settings. The artefacts are read-only here: dossier-export and evidence-check only read them.
+    - name: admin
+      image: "@CLOUD_IMAGE@"
+      imagePullPolicy: Never
+      args: ["@ARGUMENTS@"]
+      env:
+        - name: SPRING_PROFILES_ACTIVE
+          value: admin
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:postgresql://db:5432/witnyx
+        - name: SPRING_DATASOURCE_USERNAME
+          value: witnyx_app
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-app
+              key: DB_APP_PASSWORD
+        - name: SPRING_FLYWAY_ENABLED
+          value: "false"
+        - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+          value: optional:file:/etc/witnyx/
+        # Alerts turned on in the settings would otherwise make the command refuse to start without the key.
+        - name: WITNYX_ALERTS_ENABLED
+          value: "false"
+        # The five secrets, blank: an administration command needs none of them, so the pod reads no app-secrets.
+        - name: WITNYX_GITHUB_TOKEN
+          value: ""
+        - name: WITNYX_NVD_API_KEY
+          value: ""
+        - name: WITNYX_SMTP_PASSWORD
+          value: ""
+        - name: WITNYX_ACK_KEY
+          value: ""
+        - name: WITNYX_OIDC_CLIENT_SECRET
+          value: ""
+        - name: SERVER_ADDRESS
+          value: 127.0.0.1
+        - name: WITNYX_PROXY_ADDRESS
+          value: 127.0.0.1/32
+      # The app's limit, but a smaller request: a command needs far less than the app, so the pod fits beside app-0 on
+      # one CX23. If memory runs short, the kubelet evicts first the pod that uses most above its request, and app-0
+      # requests all it may use: this pod goes first.
+      resources:
+        requests:
+          memory: 512Mi
+        limits:
+          memory: 2Gi
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: artefacts
+          mountPath: /var/lib/witnyx/artefacts
+          readOnly: true
+        - name: app-config
+          mountPath: /etc/witnyx
+          readOnly: true
+        - name: exports # with ADMIN_EXPORT_TO
+          mountPath: /exports # with ADMIN_EXPORT_TO
+  containers:
+    # Starts once the command has succeeded, and keeps /exports while admin.sh copies it with kubectl cp, which needs
+    # tar: the database's pinned image has it. It ends when the pod is deleted, at once when there is no /exports, and
+    # after an hour at the latest.
+    - name: holder
+      image: postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+      imagePullPolicy: IfNotPresent
+      command:
+        - /bin/sh
+        - -c
+        - >-
+          trap 'exit 0' TERM;
+          [ -d /exports ] || exit 0;
+          i=0; while [ "$i" -lt 3600 ]; do sleep 1; i=$((i + 1)); done
+      resources:
+        requests:
+          memory: 64Mi
+        limits:
+          memory: 64Mi
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+      # The image declares VOLUME /var/lib/postgresql, where containerd would give the pod a writable folder outside
+      # the read-only root; an empty read-only volume covers it, as in the ops jobs.
+      volumeMounts:
+        - name: home
+          mountPath: /var/lib/postgresql
+          readOnly: true
+        - name: exports # with ADMIN_EXPORT_TO
+          mountPath: /exports # with ADMIN_EXPORT_TO
+  volumes:
+    # Up to the app's 512 MiB, in memory, as compose's tmpfs.
+    - name: tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 512Mi
+    - name: artefacts
+      persistentVolumeClaim:
+        claimName: artefacts-app-0
+        readOnly: true
+    # The owner's settings folder (ruling R10). Without the ConfigMap the folder is empty and the defaults hold.
+    - name: app-config
+      configMap:
+        name: app-config
+        optional: true
+    - name: home
+      emptyDir: {}
+    # On the node's disk, as large as the artefacts volume: a dossier holds a tenant's artefacts.
+    - name: exports # with ADMIN_EXPORT_TO
+      emptyDir: # with ADMIN_EXPORT_TO
+        sizeLimit: 10Gi # with ADMIN_EXPORT_TO

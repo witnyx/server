@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bom xmlns="http://cyclonedx.org/schema/bom/1.6" serialNumber="urn:uuid:7c1e4a52-3b9d-4f08-a6e2-1d5c8b0f9a34" version="1">
+  <metadata>
+    <timestamp>2026-11-16T10:00:00Z</timestamp>
+    <component type="application" bom-ref="billing-worker">
+      <name>billing-worker</name>
+      <version>0.9.0</version>
+    </component>
+  </metadata>
+  <components>
+    <component type="library" bom-ref="log4j-core">
+      <group>org.apache.logging.log4j</group>
+      <name>log4j-core</name>
+      <version>2.17.1</version>
+      <purl>pkg:maven/org.apache.logging.log4j/log4j-core@2.17.1?type=jar</purl>
+    </component>
+    <component type="library" bom-ref="left-pad">
+      <name>left-pad</name>
+      <version>1.3.0</version>
+      <purl>pkg:npm/left-pad</purl>
+    </component>
+  </components>
+  <dependencies>
+    <dependency ref="billing-worker">
+      <dependency ref="log4j-core"/>
+      <dependency ref="left-pad"/>
+    </dependency>
+  </dependencies>
+</bom>

@@ -1,0 +1,129 @@
+# Who may connect to what in the namespace (plan K1, ruling R6; spec section 6.3). Every pod refuses every incoming
+# connection unless a policy below allows it. Traefik alone reaches the proxy. The database takes
+# connections only from the pods that hold one of its passwords, and sends nothing but DNS questions. Every other
+# pod may still send anywhere but to the metadata service's range (plan K3, ruling R7): the app needs the feeds, the
+# sign-in provider, SMTP and the timestamp authorities, and the ops jobs need the database, the backup storage and
+# the Kubernetes API.
+#
+# These hold for connections between pods. kubectl port-forward, kubectl exec and the kubelet's probes do not pass
+# through them, so they keep working (Task 5 proves both on k3s).
+#
+# No policy carries a component, so deploy.sh applies them all in its first apply, before the app pod exists.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The proxy's port, from Traefik's pods only. The proxy believes X-Forwarded-For from the whole pod range (ruling
+# R5), so no other pod may reach it, or it could name any client address it liked. The app itself listens on
+# 127.0.0.1:8080, which nothing outside the pod reaches anyway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-from-traefik
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: app
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8081
+---
+# The database's port, from the pods of this namespace that hold one of its passwords: the app and the admin pods
+# (db-app), the migrations and the four ops jobs (db-owner). A podSelector without a namespaceSelector matches
+# pods of this namespace only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-from-clients
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [app, migrate, admin, backup, freshness, ledger-check, radar-check]
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# The database starts no connection of its own: it may ask the cluster's DNS and nothing else. Its answers to the
+# connections above are not new connections, so they pass.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-egress-dns-only
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: db
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Every pod but the database may connect anywhere but 169.254.0.0/16 (plan K3, ruling R7). Hetzner's metadata service
+# answers at 169.254.169.254 to every process of a server, a pod's through the node, and serves the server's user
+# data, where the cluster's module writes the k3s tokens. A pod without a component is selected too: NotIn also
+# matches a pod without the label. The database is left out because policies add up: this one would widen its
+# DNS-only egress above. The cluster is IPv4 only, so the block holds every address a pod can reach.
+#
+# k3s's policy controller (kube-router) keeps 0.0.0.0/1 and 128.0.0.0/1 in an ipset with 169.254.0.0/16 as an
+# exception, and rejects whatever no rule allows. Its block also holds the pods' own addresses and, after a Service's
+# address translation, the pods behind it and the Kubernetes API, so the database, CoreDNS and the API stay reachable
+# (plan K3, Task 4, on k3s v1.36.6). It applies to a new pod some milliseconds after the pod starts, about 30 ms on
+# k3d, and never to a pod on the node's network, which no file here has.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-except-metadata
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [db]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16

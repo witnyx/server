@@ -1,0 +1,26 @@
+# cert-manager's HTTP-01 solver: a pod cert-manager starts in this namespace while it gets or renews the certificate of
+# app.witnyx.dev, labelled acme.cert-manager.io/http01-solver, answering Let's Encrypt on port 8089 behind Traefik.
+# The namespace refuses every incoming connection by default (network-policies.yaml), so Traefik's pods alone may
+# reach it, as they reach the proxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: acme-http01-solver-from-traefik
+  labels:
+    app.kubernetes.io/part-of: witnyx
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8089

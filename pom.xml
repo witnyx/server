@@ -1,0 +1,250 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.2</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.witnyx</groupId>
+    <artifactId>witnyx-server</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <name>witnyx-server</name>
+    <description>Witnyx server: an append-only record of deploys, what was known about their components, and when</description>
+
+    <properties>
+        <java.version>25</java.version>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <bouncycastle.version>1.87</bouncycastle.version>
+        <!-- Released on Maven Central (com.witnyx:witnyx-core); see README.md -->
+        <witnyx-core.version>0.4.2</witnyx-core.version>
+        <!-- The only managed version overridden here: the core is built and tested with Jackson 2.23.0,
+             while Spring Boot 4.1.2 manages Jackson 2 at 2.21.7 and itself runs on Jackson 3 (plan C2 ruling 2). -->
+        <jackson-2-bom.version>2.23.0</jackson-2-bom.version>
+        <!-- Test scope only: the dossier tests read the hand-written dossier PDF back (plan C4 ruling 12). -->
+        <pdfbox.version>3.0.8</pdfbox.version>
+        <!-- Test scope only: the end-to-end tests drive Chromium (plan C5A, ruling 21). This version uses Chromium build
+             1194, which is installed on the build machine, so nothing is downloaded. -->
+        <playwright.version>1.56.0</playwright.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!-- The four security filter chains: uploads, acknowledge links, health, the web app (plan C5A, ruling 4). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <!-- The web app's sign-in: an OIDC authorization-code login with PKCE, and Nimbus to check ID tokens (plan C5A,
+             ruling 8). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-client</artifactId>
+        </dependency>
+        <!-- Alert emails over SMTP (plan C3, Task 6): Spring's JavaMailSender on Angus Mail. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+        <!-- The same Angus Mail the starter brings at run time, at compile scope and the version Boot manages, only so
+             that AlertMailer can read the SMTP reply codes from its exception types. -->
+        <dependency>
+            <groupId>org.eclipse.angus</groupId>
+            <artifactId>angus-mail</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.witnyx</groupId>
+            <artifactId>witnyx-core</artifactId>
+            <version>${witnyx-core.version}</version>
+            <exclusions>
+                <!-- The cloud never reads YAML through the core (only its ConfigLoader does, which the cloud does
+                     not use). Without the module, Spring MVC cannot register a Jackson 2 YAML converter, so no
+                     endpoint reads or writes application/yaml (plan C2 Task 1). -->
+                <exclusion>
+                    <groupId>com.fasterxml.jackson.dataformat</groupId>
+                    <artifactId>jackson-dataformat-yaml</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Reads the dossier PDF back in tests; the service writes its PDF itself (plan C4 ruling 12). Spring's own
+             commons-logging is on the class path, so PDFBox's is left out. -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- The end-to-end tests drive the web app in a real browser, inside the application's test context (plan C5A,
+             ruling 21). They run only when asked for (-Dwitnyx.e2e=true). Logback is the logger, so Playwright's
+             slf4j-simple is left out: two SLF4J providers would stop Spring Boot's logging from starting. -->
+        <dependency>
+            <groupId>com.microsoft.playwright</groupId>
+            <artifactId>playwright</artifactId>
+            <version>${playwright.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-simple</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- The jar's name holds no version, so the Dockerfile, .dockerignore and deploy/build-image.sh never need
+             to change with it (plan C5B1, ruling 14). -->
+        <finalName>witnyx-cloud</finalName>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <!-- The web app, once pnpm has built it into web/dist, is served from the jar's static/ (plan C5A,
+                 rulings 3 and 20). Without a web build the directory is absent and Maven skips it, so a Maven build
+                 never needs Node; deploy/build-image.sh builds the web app first. -->
+            <resource>
+                <directory>web/dist</directory>
+                <targetPath>static</targetPath>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <!-- Sets a property per dependency, such as ${org.mockito:mockito-core:jar}, to the jar's path. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!-- Mockito's inline mock maker needs an agent. Loaded here, Mockito no longer attaches itself
+                     at run time, which the JDK warns about and will refuse in a future release. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar}</argLine>
+                    <systemPropertyVariables>
+                        <!-- PDFBox, reading the dossier PDF back, keeps its cache of the system's fonts here rather
+                             than in the home directory. -->
+                        <pdfbox.fontcache>${project.build.directory}</pdfbox.fontcache>
+                    </systemPropertyVariables>
+                    <environmentVariables>
+                        <!-- Playwright never downloads a browser on its own (about 700 MB): a missing Chromium fails the
+                             end-to-end tests at once instead (plan C5A, amendment A27). -->
+                        <PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD>1</PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD>
+                    </environmentVariables>
+                </configuration>
+            </plugin>
+            <plugin>
+                <!-- The server's SBOM, a release asset (plan M9d, Decision 3): the server and the Java libraries it
+                     ships, with the server as the product, written to target/witnyx-server-sbom.cdx.json. The web
+                     app's packages are in a second SBOM, which release.yml makes with pnpm. Declaring the plugin
+                     also turns on the execution that Spring Boot's parent gives it (makeAggregateBom, at
+                     generate-resources), which puts META-INF/sbom/application.cdx.json into the jar; it is kept.
+                     Both goals need Maven online: an offline build (mvn -o) skips each, with a warning that it
+                     requires online mode, so its jar has no META-INF/sbom/ and differs from an online build's.
+                     release.yml builds online. It sets metadata.timestamp to the tagged commit's time, because the
+                     plugin leaves the timestamp out when project.build.outputTimestamp is set. -->
+                <groupId>org.cyclonedx</groupId>
+                <artifactId>cyclonedx-maven-plugin</artifactId>
+                <version>2.9.3</version>
+                <executions>
+                    <execution>
+                        <id>witnyx-server-sbom</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>makeBom</goal>
+                        </goals>
+                        <configuration>
+                            <projectType>application</projectType>
+                            <schemaVersion>1.6</schemaVersion>
+                            <outputFormat>json</outputFormat>
+                            <outputName>witnyx-server-sbom.cdx</outputName>
+                            <outputDirectory>${project.build.directory}</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,11 @@
+# The class of every volume claim (plan K1, ruling R1), on k3s's local-path provisioner: a folder on the node. It
+# keeps a volume when its claim, the namespace or the whole setup is deleted (spec section 3, item 7).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: witnyx-retain
+  labels:
+    app.kubernetes.io/part-of: witnyx
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work as the self-host guide says
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The APP_VERSION you run, for example 0.1.0.
+    validations:
+      required: true
+  - type: textarea
+    id: started
+    attributes:
+      label: How you started it
+      description: Compose file (compose.yaml or compose.demo.yaml), the settings you changed, and the machine (CPU architecture, memory).
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: The lines from `docker compose logs app` around the problem. Remove keys, tokens and passwords first.
+      render: text
+    validations:
+      required: true

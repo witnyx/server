@@ -1,0 +1,29 @@
+[
+  {
+    "cveId": "CVE-2021-44228",
+    "euvdId": "EUVD-2021-34768",
+    "dateAdded": "2021-12-10",
+    "sources": [
+      "cisa_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2023-3519",
+    "euvdId": "EUVD-2023-44176",
+    "vendorProject": "Citrix",
+    "product": "Citrix ADC and Citrix Gateway",
+    "dateAdded": "2023-07-19",
+    "sources": [
+      "cisa_kev",
+      "eukev_kev"
+    ]
+  },
+  {
+    "cveId": "CVE-2023-4966",
+    "euvdId": "EUVD-2023-54802",
+    "dateAdded": "2023-10-18",
+    "sources": [
+      "cisa_kev"
+    ]
+  }
+]

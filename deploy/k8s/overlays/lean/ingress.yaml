@@ -1,0 +1,31 @@
+# app.witnyx.dev (plan M5): Traefik ends TLS with the certificate cert-manager gets from Let's Encrypt production
+# (witnyx/infra's ClusterIssuer letsencrypt-prod, HTTP-01) into the Secret app-witnyx-dev-tls, and hands every request
+# to the proxy on 8081. The middleware redirect-https sends plain HTTP to HTTPS; Let's Encrypt's checks are answered
+# through the Ingress cert-manager makes for them, without it. Traefik believes no visitor's own forwarded headers
+# (cluster-check.sh, check 10), and this Ingress matches its exact host only.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app
+  labels:
+    app.kubernetes.io/part-of: witnyx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.middlewares: witnyx-redirect-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - app.witnyx.dev
+      secretName: app-witnyx-dev-tls
+  rules:
+    - host: app.witnyx.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app
+                port:
+                  number: 8081

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Test logging: Spring Boot's own console setup (its defaults and its console appender, root at INFO), which a
+    Spring context sets up without this file, now also for the tests that start none. Added: PDFBox's font loader,
+    which the dossier PDF tests start, is quiet below ERROR. On a first run it scans the system's fonts and logs a
+    line for each font file it cannot read.
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+    <logger name="org.apache.pdfbox.pdmodel.font" level="ERROR"/>
+</configuration>

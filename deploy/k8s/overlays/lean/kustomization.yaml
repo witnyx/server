@@ -1,0 +1,39 @@
+# The base on witnyx/infra's one server (plan M5): the hetzner overlay's storage class, and
+# - app.witnyx.dev, with the certificate cert-manager gets from witnyx/infra's ClusterIssuer letsencrypt-prod and
+#   plain HTTP redirected to HTTPS (ingress.yaml, redirect-https.yaml);
+# - the policy that lets Traefik reach cert-manager's HTTP-01 solver while it answers Let's Encrypt
+#   (acme-http01-solver.yaml);
+# - the app pod for one server, the patch below: the proxy believes X-Forwarded-For only from the node's pod range
+#   10.42.0.0/24 without 10.42.0.1, the node's own address on cni0, from which a process on the node or a pod on its
+#   network connects (k3-followups, "A process on app-0's node can choose the client address"); Traefik's pod is
+#   in that range, and cluster-check.sh's check 5 holds the node to it. And plan M7's sign-up switch, false until
+#   launch day (spec section 8.2, step 6).
+# Render with --load-restrictor LoadRestrictionsNone (see the base's kustomization.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../hetzner
+  - ingress.yaml
+  - redirect-https.yaml
+  - acme-http01-solver.yaml
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: app
+      spec:
+        template:
+          spec:
+            containers:
+              - name: app
+                env:
+                  - name: WITNYX_SIGNUP_ENABLED
+                    value: "false"
+              - name: proxy
+                env:
+                  - name: CADDY_SERVER_OPTIONS
+                    value: |-
+                      trusted_proxies static 10.42.0.2/31 10.42.0.4/30 10.42.0.8/29 10.42.0.16/28 10.42.0.32/27 10.42.0.64/26 10.42.0.128/25
+                      trusted_proxies_strict
+                      client_ip_headers X-Forwarded-For

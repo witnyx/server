@@ -1,0 +1,110 @@
+# The demo (plan M9c): docker compose -f compose.demo.yaml up, then open http://127.0.0.1:8080 and sign in with the
+# code from the log line "demo: sign in with code <code>". Sample data only, in memory: stopping the demo deletes
+# it. The port is on 127.0.0.1 only; keep it there.
+name: witnyx-demo
+
+# The released image of this version, pulled when it is not on this machine. For an image built here with
+# IMAGE_TAG=witnyx-server:local deploy/build-image.sh (add IMAGE_PLATFORM=linux/arm64 on an arm64 machine, such as a
+# Mac with Apple silicon), set WITNYX_IMAGE=witnyx-server and APP_VERSION=local.
+x-demo-image: &demo-image
+  image: ${WITNYX_IMAGE:-ghcr.io/witnyx/server}:${APP_VERSION:-0.1.0}
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+    restart: "no"
+    # The entrypoint starts as root to prepare the data folder, then runs PostgreSQL as its own user (plan C5B1,
+    # amendment A26). It keeps only what that needs: CHOWN for a new data folder, DAC_READ_SEARCH to look through
+    # an existing one, SETGID and SETUID to switch user. Without any one of them the database does not start.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    environment:
+      # The demo's guard (ruling M9c-7) runs only on a database whose name starts with witnyx_demo.
+      POSTGRES_DB: witnyx_demo
+      POSTGRES_USER: witnyx_owner
+      # Not secrets: the database has no published port and lives only as long as the demo.
+      POSTGRES_PASSWORD: demo-owner
+      WITNYX_APP_PASSWORD: demo-app
+    tmpfs:
+      - /var/lib/postgresql:size=512m
+    volumes:
+      - ./deploy/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U witnyx_owner -d witnyx_demo"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # One-shot: applies the migrations with the owner's credentials, then exits.
+  migrate:
+    <<: *demo-image
+    restart: "no"
+    # A file system it cannot write, no capabilities. It writes nothing, but the application makes its artefact
+    # folders at start, so that folder is an empty tmpfs of the image's user.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/lib/witnyx/artefacts:size=1m,uid=10001,gid=10001,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: migrate
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/witnyx_demo
+      SPRING_DATASOURCE_USERNAME: witnyx_owner
+      SPRING_DATASOURCE_PASSWORD: demo-owner
+      SPRING_FLYWAY_USER: witnyx_owner
+      SPRING_FLYWAY_PASSWORD: demo-owner
+
+  app:
+    <<: *demo-image
+    restart: "no"
+    # The scheduler waits up to 90 s for a running job at shutdown; only after 120 s is the app killed.
+    stop_grace_period: 120s
+    # A file system it cannot write, no capabilities. It writes only to the artefacts folder and to /tmp: Tomcat's
+    # work folder, where uploads spool.
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /var/lib/witnyx/artefacts:size=256m,uid=10001,gid=10001,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/witnyx_demo
+      SPRING_DATASOURCE_USERNAME: witnyx_app
+      SPRING_DATASOURCE_PASSWORD: demo-app
+      SPRING_FLYWAY_ENABLED: "false"
+      WITNYX_DEMO_PORT: ${WITNYX_DEMO_PORT:-8080}
+    # Loopback only. The code is the demo's one guard: never publish this port elsewhere.
+    ports:
+      - "127.0.0.1:${WITNYX_DEMO_PORT:-8080}:8080"
+    healthcheck:
+      # The image has no curl or wget: bash asks the readiness probe over /dev/tcp, and only HTTP 200 is healthy.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          && IFS= read -r -t 3 line <&3
+          && case "$$line" in "HTTP/1."*" 200 "*) exit 0 ;; *) exit 1 ;; esac
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 2m
+      start_interval: 5s

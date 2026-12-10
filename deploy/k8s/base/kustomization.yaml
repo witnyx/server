@@ -1,0 +1,41 @@
+# The hosted service on k3s (plan K1, ruling R1; the website and the docs are on Cloudflare Pages, spec D10): every
+# object of the running system but
+# the storage class, which each overlay adds, and the hosts, which plan K4's Ingresses add. Render an overlay with
+#   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/<local|hetzner>
+# The two ConfigMaps below are made from the files compose mounts, outside this folder, and kustomize reads such a
+# file only with that flag. Never apply this folder or an overlay with kubectl apply -k: deploy.sh (Task 6) renders
+# it with the namespace and the image tags, applies everything but the app pod's objects, runs the migrations, and
+# only then applies the app (ruling R11).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: witnyx
+resources:
+  - namespace.yaml
+  - db.yaml
+  - app.yaml
+  - network-policies.yaml
+  - ops.yaml
+# Fixed names, so the scripts and the tests can name them (interface 2). A changed file changes no pod template, so a
+# pod reads it at its next start.
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/part-of: witnyx
+configMapGenerator:
+  # The scripts that make the application's role and the definer role on a new database (ruling R3), every file of
+  # deploy/db-init, as compose mounts that folder.
+  - name: db-init
+    files:
+      - ../../db-init/01-app-role.sh
+      - ../../db-init/02-definer-role.sql
+    options:
+      labels:
+        app.kubernetes.io/component: db
+  # The reviewed proxy configuration, the file compose mounts, not a copy (ruling R4). It belongs to the app pod, so
+  # deploy.sh applies it with the app, after the migrations.
+  - name: proxy-caddyfile
+    files:
+      - ../../proxy/Caddyfile
+    options:
+      labels:
+        app.kubernetes.io/component: app
