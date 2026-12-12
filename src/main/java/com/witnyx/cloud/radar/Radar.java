@@ -39,12 +39,14 @@ import java.util.UUID;
  *   <li>asks {@link KnownWhenService} about each component with a versioned package URL, with the epoch the
  *       package URL was stored with. A component whose package URL does not parse, has no version or gives no
  *       package key is skipped and counted;</li>
- *   <li>joins each vulnerability that affects the component to the first open finding of the same service,
+ *   <li>joins each vulnerability that affects the component to every open finding of the same service,
  *       environment and package key that shares an identifier with it (exactly, as the ledger groups them), or
  *       opens a finding with a {@code finding_opened} entry. A closed finding is never joined: the vulnerability
- *       coming back opens a new one;</li>
- *   <li>marks an open finding exploited the first time its vulnerability has an exploited sighting. That writes no
- *       entry: the sighting is already in the ledger, and the next alert reports it;</li>
+ *       coming back opens a new one. A vulnerability can share identifiers with two open findings when the ledger
+ *       came to group their records later, as Debian's record and its advisory once the CVE in their
+ *       {@code upstream} was read (issue #17). Both stay open, and are never merged: findings are evidence;</li>
+ *   <li>marks each open finding it joined exploited the first time its vulnerability has an exploited sighting.
+ *       That writes no entry: the sighting is already in the ledger, and the next alert reports it;</li>
  *   <li>records one {@code not_affected_recorded} entry for each open finding of the service and environment that
  *       an approved decision in the deploy's own report marks not affected, and moves the finding's mark to that
  *       deploy. A decision applies when its package URL gives the finding's package key and its identifier, or one
@@ -120,18 +122,20 @@ public class Radar {
             counts.components++;
             KnownWhen answer = knownWhen.knownWhen(purl.get(), PurlQualifiers.parse(component.purl()));
             for (Vulnerability vulnerability : answer.vulnerabilities()) {
-                int joined = joined(open, packageKey.get(), vulnerability);
-                if (joined < 0) {
+                List<Integer> joined = joined(open, packageKey.get(), vulnerability);
+                if (joined.isEmpty()) {
                     open.add(openFinding(tenant, chain, deploy, component, packageKey.get(), vulnerability));
                     counts.opened++;
                     continue;
                 }
-                Finding finding = open.get(joined);
                 Sighting exploited = vulnerability.exploited();
-                if (exploited != null && finding.exploitedAsOf() == null) {
-                    findings.markExploited(tenant, finding.id(), exploited.asOf(), exploited.source());
-                    open.set(joined, findings.find(tenant, finding.id()).orElseThrow());
-                    counts.newlyExploited++;
+                for (int index : joined) {
+                    Finding finding = open.get(index);
+                    if (exploited != null && finding.exploitedAsOf() == null) {
+                        findings.markExploited(tenant, finding.id(), exploited.asOf(), exploited.source());
+                        open.set(index, findings.find(tenant, finding.id()).orElseThrow());
+                        counts.newlyExploited++;
+                    }
                 }
             }
         }
@@ -207,15 +211,16 @@ public class Radar {
         return subject;
     }
 
-    /** The index of the first open finding of the package that shares an identifier with the vulnerability, or -1. */
-    private static int joined(List<Finding> open, String packageKey, Vulnerability vulnerability) {
+    /** The indexes of the open findings of the package that share an identifier with the vulnerability, in order. */
+    private static List<Integer> joined(List<Finding> open, String packageKey, Vulnerability vulnerability) {
+        List<Integer> joined = new ArrayList<>();
         for (int i = 0; i < open.size(); i++) {
             Finding finding = open.get(i);
             if (finding.packageKey().equals(packageKey) && !Collections.disjoint(finding.ids(), vulnerability.ids())) {
-                return i;
+                joined.add(i);
             }
         }
-        return -1;
+        return joined;
     }
 
     /**

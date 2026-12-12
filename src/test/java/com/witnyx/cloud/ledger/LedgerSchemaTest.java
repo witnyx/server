@@ -153,6 +153,31 @@ class LedgerSchemaTest extends DatabaseTest {
                 .rootCause().hasMessageContaining("ledger_observations_input_id_fkey");
     }
 
+    /** V13 (issue #17): upstream is empty unless written, never NULL, and kept for OSV and GitHub rows only. */
+    @Test
+    void upstreamIsEmptyByDefaultNeverNullAndKeptForOsvAndGitHubRowsOnly() {
+        String id = recordId();
+        ownerJdbc().sql(insert("ledger_observations", observationRow(id, ownerInput()))).update();
+        Map<String, String> ghsa = observationRow(recordId(), ownerInput());
+        ghsa.put("source", "'ghsa'");
+        ghsa.put("upstream", "ARRAY['CVE-2021-44228', 'GHSA-jfh8-c2jp-5v3q']");
+        Map<String, String> nullUpstream = observationRow(recordId(), ownerInput());
+        nullUpstream.put("upstream", "NULL");
+
+        assertThat(ownerJdbc().sql("SELECT cardinality(upstream) FROM ledger_observations WHERE record_id = ?")
+                .param(id).query(Integer.class).single()).isZero();
+        assertThat(ownerJdbc().sql(insert("ledger_observations", ghsa)).update()).isOne();
+        assertThatThrownBy(() -> ownerJdbc().sql(insert("ledger_observations", nullUpstream)).update())
+                .rootCause().hasMessageContaining("upstream");
+        for (String source : List.of("cisa-kev", "enisa-kev", "euvd", "nvd")) {
+            Map<String, String> row = observationRow(recordId(), ownerInput());
+            row.put("source", "'" + source + "'");
+            row.put("upstream", "ARRAY['CVE-2021-44228']");
+            assertThatThrownBy(() -> ownerJdbc().sql(insert("ledger_observations", row)).update()).as(source)
+                    .rootCause().hasMessageContaining("ledger_observations_upstream_osv_only");
+        }
+    }
+
     @Test
     void theLookupIndexesExist() {
         List<String> definitions = ownerJdbc().sql("""

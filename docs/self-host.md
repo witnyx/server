@@ -20,8 +20,9 @@ To look at the server first, without any of this, start the demo on your own com
 14. [Daily checks](#daily-checks)
 15. [Backups and the restore drill](#backups-and-the-restore-drill)
 16. [Upgrades](#upgrades)
-17. [Known limits in 0.1.0](#known-limits-in-010)
-18. [The demo stays on your machine](#the-demo-stays-on-your-machine)
+17. [Derive the ledger again](#derive-the-ledger-again)
+18. [Known limits in 0.1.0](#known-limits-in-010)
+19. [The demo stays on your machine](#the-demo-stays-on-your-machine)
 
 ## What you need
 
@@ -606,7 +607,7 @@ A restore brings back what the backup holds. A person erased with `identity-eras
 
 ## Upgrades
 
-1. Read the new release's notes, `docs/releases/<version>.md`, for what changed and anything to do.
+1. Read the new release's notes, `docs/releases/<version>.md`, for what changed and anything to do. When they say to [derive the ledger again](#derive-the-ledger-again), upgrade with that section's steps instead of these.
 2. Back up ([Backups](#backups-and-the-restore-drill)).
 3. Get the new files, and set `APP_VERSION` in `deploy/.env` to the new version:
 
@@ -629,6 +630,77 @@ A restore brings back what the backup holds. A person erased with `identity-eras
 There is no downgrade: migrations only go forward. To go back, restore the backup taken before the upgrade.
 
 With a local build ([The demo](#the-demo-stays-on-your-machine)), build the new version's image instead of `pull`.
+
+## Derive the ledger again
+
+The ledger is derived from the documents the server stored, which stay archived and anchored. A release that reads more of them changes only what is derived from then on. Its notes then say to derive the rows stored before again: for example, the release that starts reading the CVEs that Debian, Ubuntu and Red Hat-family records name in `upstream`.
+
+This clears what was derived, and the next build derives it all again from the first entry, in order, so each observation keeps its earliest date:
+- **Cleared:** `ledger_inputs` and `ledger_observations`, nothing else.
+- **Kept:** `ledger_fetches` (what was fetched, which the daily run uses to skip what it holds), and every stored document.
+- **Never touched:** the evidence tables. Every entry stays as it is; the rebuild only reads them.
+
+The rebuild runs in the first hourly build after the app starts, and can take hours. So start right after the daily run at 02:50 UTC has finished: the next daily run waits for a build for 30 minutes only, and a day it skips is not run later. The daily run has finished once the log has today's `ledger: the snapshot run added <m> observations`:
+
+```bash
+docker compose --env-file deploy/.env logs --since 12h app | grep "ledger: the snapshot run added"
+```
+
+1. Back up ([Backups](#backups-and-the-restore-drill)).
+2. Stop the app, so that no build runs while the tables are cleared. It gets up to 90 seconds to finish a running job:
+
+   ```bash
+   docker compose --env-file deploy/.env stop app
+   ```
+
+3. Clear the derived tables, as the database's owner. The two tables refuse to be cleared through their triggers, so one transaction turns each trigger off, clears the tables and turns the triggers back on. If any statement fails, `psql` stops, and both the rows and the triggers stay as they were:
+
+   ```bash
+   docker compose --env-file deploy/.env exec -T db psql -U witnyx_owner -d witnyx -v ON_ERROR_STOP=1 <<'SQL'
+   SELECT (SELECT count(*) FROM evidence_entries) AS entries, (SELECT count(*) FROM ledger_fetches) AS fetches,
+          (SELECT count(*) FROM ledger_inputs) AS inputs, (SELECT count(*) FROM ledger_observations) AS observations;
+   BEGIN;
+   ALTER TABLE ledger_observations DISABLE TRIGGER ledger_observations_append_only;
+   ALTER TABLE ledger_inputs DISABLE TRIGGER ledger_inputs_append_only;
+   TRUNCATE ledger_observations, ledger_inputs;
+   ALTER TABLE ledger_observations ENABLE TRIGGER ledger_observations_append_only;
+   ALTER TABLE ledger_inputs ENABLE TRIGGER ledger_inputs_append_only;
+   COMMIT;
+   SELECT (SELECT count(*) FROM evidence_entries) AS entries, (SELECT count(*) FROM ledger_fetches) AS fetches,
+          (SELECT count(*) FROM ledger_inputs) AS inputs, (SELECT count(*) FROM ledger_observations) AS observations;
+   SELECT tgrelid::regclass AS ledger_table, tgname, tgenabled FROM pg_trigger
+    WHERE tgname LIKE 'ledger%append_only' ORDER BY tgname;
+   SQL
+   ```
+
+   Expected: the first row's counts; `BEGIN`, four `ALTER TABLE`, `TRUNCATE TABLE` and `COMMIT`; a second row with the same `entries` and `fetches` and 0 `inputs` and `observations`; and the three `ledger_*_append_only` triggers with `tgenabled` `O` (on).
+4. Turn the radar off until the rebuild has ended. It runs every hour at :55, and against a ledger that is only partly derived again, it would record `fixed` for open findings that are not fixed. The evidence cannot be changed afterwards. Add this to `deploy/config/application.yml`; if the file already has a `witnyx:` line, put the `radar:` lines under it:
+
+   ```yaml
+   witnyx:
+     radar:
+       enabled: false
+   ```
+
+5. Start the app. For a new release, first set `APP_VERSION` and pull, as in [Upgrades](#upgrades):
+
+   ```bash
+   docker compose --env-file deploy/.env up -d --wait
+   ```
+
+6. Wait for the build. At the next twenty to the hour, it logs `ledger: built system entries 1 to <n>: <m> new observations`:
+
+   ```bash
+   docker compose --env-file deploy/.env logs --since 1h app | grep "ledger: built system entries"
+   ```
+
+7. Once that line is in the log, delete the `radar:` and `enabled: false` lines you added (do not write `enabled: true`: on is the default), and restart the app. The radar runs again from the next :55:
+
+   ```bash
+   docker compose --env-file deploy/.env restart app
+   ```
+
+The radar's next run matches every production deploy against the ledger derived again. When the rebuild reads more of what the sources said, expect alerts once. After reading `upstream`, for example, every open finding of a package affected by CVE-2023-4911 (glibc) or CVE-2021-4034 (polkit) is marked exploited, with an `exploited` alert for each.
 
 ## Known limits in 0.1.0
 

@@ -113,8 +113,8 @@ public class NvdSnapshotter implements LedgerSnapshotter {
                 .filter(cve -> Identifiers.CVE.matcher(cve).matches())
                 .sorted()
                 .toList();
-        // An nvd observation's only alias is its CVE, so these are exactly the CVEs NVD has given an observation for.
-        Set<String> published = ledger.aliasesOf(cves, SOURCE);
+        // An nvd observation's only identifier is its CVE, so these are exactly the CVEs NVD has given one for.
+        Set<String> published = ledger.identifiersOf(cves, SOURCE);
         List<String> pending = cves.stream().filter(cve -> !published.contains(cve)).toList();
         if (pending.isEmpty()) {
             LOG.info("ledger: nvd has no CVE to look up; nothing fetched");

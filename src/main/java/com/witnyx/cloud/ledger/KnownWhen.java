@@ -22,13 +22,15 @@ public record KnownWhen(String purl, List<Vulnerability> vulnerabilities) {
     /**
      * One vulnerability: the records whose identifiers overlap, and what the other sources said about them.
      *
-     * @param ids       every identifier the vulnerability's observations name (record IDs and aliases), sorted;
-     *                  unmodifiable
+     * @param ids       every identifier the vulnerability's listed observations name
+     *                  ({@link Observation#identifiers()}: record IDs, aliases, and upstream IDs that name one
+     *                  flaw), sorted; unmodifiable
      * @param listed    the earliest sighting per source, in the order {@code cisa-kev}, {@code enisa-kev},
      *                  {@code euvd}, {@code osv}, {@code ghsa}, {@code nvd}; a source that never listed it is absent;
      *                  unmodifiable
      * @param exploited the earliest sighting from {@code cisa-kev} or {@code enisa-kev} that marks it exploited, or
-     *                  null when neither does
+     *                  null when neither does. For an advisory that fixes several flaws, it can be the listing of one
+     *                  of its CVEs, whose record ID names that CVE
      */
     public record Vulnerability(List<String> ids, List<Sighting> listed, Sighting exploited) {
 

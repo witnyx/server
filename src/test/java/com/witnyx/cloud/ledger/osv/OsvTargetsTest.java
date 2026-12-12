@@ -206,6 +206,39 @@ class OsvTargetsTest extends DatabaseTest {
         assertThat(targets.ghsaTargets()).isEmpty();
     }
 
+    /**
+     * Issue #17: a distribution record names its CVE in {@code upstream}. One flaw's CVE is a target, from the
+     * stored record and from the ledger alike; the CVEs of an advisory for several flaws are not, as they join only
+     * the exploited lists, which are fetched whole.
+     */
+    @Test
+    void theCveUpstreamNamesForOneFlawIsATargetAndThoseOfSeveralFlawsAreNot() {
+        String debian = "DEBIAN-" + cve();
+        String debianCve = cve();
+        String advisory = "RHSA-2099:" + System.nanoTime();
+        String fixed = cve();
+        String alsoFixed = cve();
+        osv.answer(LOG4J_CORE, vulns(debian, modified(), advisory, modified()));
+        osv.record(debian, upstreamRecord(debian, debianCve, "DEBIAN-" + debianCve));
+        osv.record(advisory, upstreamRecord(advisory, fixed, alsoFixed));
+
+        snapshot();
+
+        assertThat(targets.cveIds()).containsExactly(debianCve);
+
+        // a day later the records are not stored again (OSV answered 404): the ledger built from the first still
+        // gives the one-flaw CVE, and still not the others
+        builder.buildPending();
+        clock.advance(Duration.ofHours(1));
+        osv.answer(LOG4J_CORE, vulns(debian, modified(), advisory, modified()));
+        osv.record(debian, Reply.of(404, "{}"));
+        osv.record(advisory, Reply.of(404, "{}"));
+
+        snapshot();
+
+        assertThat(targets.cveIds()).containsExactly(debianCve);
+    }
+
     /** The file must be in {@code github/advisory-database} and name the same advisory, in a reviewed or not folder. */
     @Test
     void anAdvisoryFileMustBeTheSameAdvisorysFile() {
@@ -268,6 +301,14 @@ class OsvTargetsTest extends DatabaseTest {
     private void snapshot() {
         new OsvSnapshotter(new OsvProperties(true, osv.base(), 1000, 10, 20000, 1_000_000), ledgerProperties,
                 production, recorder, clock).snapshot();
+    }
+
+    /** A small OSV record for lodash that names its upstream IDs and no aliases, as distribution records do. */
+    private static byte[] upstreamRecord(String id, String... upstream) {
+        return ("{\"id\":\"" + id + "\",\"upstream\":[\"" + String.join("\",\"", upstream) + "\"],"
+                + "\"affected\":[{\"package\":{\"ecosystem\":\"npm\",\"name\":\"lodash\"},"
+                + "\"ranges\":[{\"type\":\"SEMVER\",\"events\":[{\"introduced\":\"0\"},{\"fixed\":\"4.17.21\"}]}]}]}")
+                .getBytes(StandardCharsets.UTF_8);
     }
 
     private static String path(String ghsa) {

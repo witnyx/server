@@ -33,9 +33,13 @@ import java.util.function.Function;
  *       longer does. A purl with no package key has no vulnerabilities. The version is the one rpm or dpkg compares
  *       ({@link PurlQualifiers#fullVersion}): an {@code epoch} qualifier goes in front of an rpm or deb version
  *       that has none of its own, as OSV writes it in the ranges (issue #10).</li>
- *   <li><b>One vulnerability, several records.</b> Those observations whose identifiers (record ID and aliases)
- *       overlap are one vulnerability, and so are observations linked through others: when A shares an identifier
- *       with C, and C with B, then A, B and C are one.</li>
+ *   <li><b>One vulnerability, several records.</b> Those observations whose identifiers overlap are one
+ *       vulnerability, and so are observations linked through others: when A shares an identifier with C, and C
+ *       with B, then A, B and C are one. The identifiers are {@link Observation#identifiers()}: the record ID, the
+ *       aliases, and the CVE and GitHub advisory a distribution record names in {@code upstream} when they name one
+ *       flaw (issue #17). So Debian's DEBIAN-CVE-2023-4911 and its advisory DSA-5514-1, which name CVE-2023-4911
+ *       there and nowhere else, are one vulnerability shown with the CVE. The CVEs of an advisory that fixes several
+ *       flaws are not identifiers: they would join unrelated flaws.</li>
  *   <li><b>The other sources join by identifier.</b> The {@code cisa-kev}, {@code enisa-kev}, {@code euvd} and
  *       {@code nvd} observations that share an identifier with a vulnerability's ranged observations join it; they
  *       have no ranges, so this is how they count. The identifiers of every vulnerability are looked up at once. An
@@ -44,13 +48,20 @@ import java.util.function.Function;
  *       nothing is looked up through them: the join is done once. Following aliases of aliases drifts to other
  *       vulnerabilities, for example from an EUVD record that names a second CVE to that CVE's KEV listing. An
  *       observation that shares identifiers with two vulnerabilities joins both and does not merge them.</li>
+ *   <li><b>Several flaws.</b> The CVEs of an advisory that fixes several flaws
+ *       ({@link Observation#exploitedLookups()}) are looked up too, for the exploited lists only. A {@code cisa-kev}
+ *       or {@code enisa-kev} observation that shares only such a CVE with a vulnerability counts for its exploited
+ *       sighting, which keeps the CVE as its record ID, and for nothing else: it is not listed, and its identifiers
+ *       are not shown, because that CVE's listing is not when the advisory was known. {@code euvd} and {@code nvd}
+ *       observations do not join this way.</li>
  *   <li><b>Listed.</b> For each source, the earliest of the vulnerability's observations from it: by {@code as_of},
  *       then by row ID (the row written first), whatever the grade. So a reconstructed date earlier than an observed
  *       one wins, and its grade says it is reconstructed. That gives one sighting per source, in the order
  *       {@code cisa-kev}, {@code enisa-kev}, {@code euvd}, {@code osv}, {@code ghsa}, {@code nvd}; a source with no
  *       observation is absent.</li>
  *   <li><b>Exploited.</b> The earliest observation, in the same order, from {@code cisa-kev} or {@code enisa-kev}
- *       that marks the vulnerability exploited, of any grade; null when there is none. An ENISA-only listing counts.
+ *       that marks the vulnerability exploited, of any grade, among those that joined it and those that share one
+ *       of its several-flaw CVEs; null when there is none. An ENISA-only listing counts.
  *       EUVD's own exploited date is not a third source, because it comes from ENISA's list (ruling 27).</li>
  *   <li><b>Order.</b> Vulnerabilities by their earliest listed {@code as_of}, then by their identifiers, sorted and
  *       compared one by one.</li>
@@ -112,7 +123,8 @@ public class KnownWhenService {
      *                            gives them; others are ignored
      * @param byIdentifiers       the observations whose record ID or any alias is one of the given identifiers, as
      *                            {@link LedgerStore#byIdentifiers} gives them; called at most once, and not at all
-     *                            when no range includes the version
+     *                            when no range includes the version. It is asked about the ranged rows' identifiers
+     *                            and exploited lookups
      * @throws IllegalArgumentException when the purl has no version
      */
     public static KnownWhen compute(Purl purl, PurlQualifiers qualifiers, List<StoredObservation> packageObservations,
@@ -139,14 +151,20 @@ public class KnownWhenService {
         Set<String> identifiers = new TreeSet<>();
         for (Group group : groups) {
             identifiers.addAll(group.ranged);
+            identifiers.addAll(group.lookups);
         }
         for (StoredObservation row : byIdentifiers.apply(Collections.unmodifiableSet(identifiers))) {
-            if (!JOINED.contains(row.observation().source())) {
+            Observation observation = row.observation();
+            if (!JOINED.contains(observation.source())) {
                 continue;
             }
+            List<String> rowIdentifiers = observation.identifiers();
             for (Group group : groups) {
-                if (!Collections.disjoint(group.ranged, row.observation().aliases())) {
+                if (!Collections.disjoint(group.ranged, rowIdentifiers)) {
                     group.join(row);
+                } else if (EXPLOITED.contains(observation.source())
+                        && !Collections.disjoint(group.lookups, rowIdentifiers)) {
+                    group.exploitedOnly.add(row);
                 }
             }
         }
@@ -169,9 +187,10 @@ public class KnownWhenService {
     private static void group(List<Group> groups, StoredObservation row) {
         Group merged = new Group();
         merged.add(row);
+        List<String> identifiers = row.observation().identifiers();
         for (Iterator<Group> it = groups.iterator(); it.hasNext(); ) {
             Group group = it.next();
-            if (!Collections.disjoint(group.ranged, row.observation().aliases())) {
+            if (!Collections.disjoint(group.ranged, identifiers)) {
                 merged.absorb(group);
                 it.remove();
             }
@@ -210,35 +229,45 @@ public class KnownWhenService {
 
         /** The identifiers of its ranged rows: the other sources join through these only. */
         private final Set<String> ranged = new HashSet<>();
+        /** The CVEs of its ranged rows' advisories for several flaws: looked up on the exploited lists only. */
+        private final Set<String> lookups = new HashSet<>();
         /** Every identifier shown: the ranged rows' and the joined rows'. */
         private final Set<String> shown = new TreeSet<>();
         private final List<StoredObservation> rows = new ArrayList<>();
+        /** Exploited-list rows that share only a lookup: they count for {@code exploited} and nothing else. */
+        private final List<StoredObservation> exploitedOnly = new ArrayList<>();
 
         void add(StoredObservation row) {
-            ranged.addAll(row.observation().aliases());
+            ranged.addAll(row.observation().identifiers());
+            lookups.addAll(row.observation().exploitedLookups());
             join(row);
         }
 
         void absorb(Group other) {
             ranged.addAll(other.ranged);
+            lookups.addAll(other.lookups);
             shown.addAll(other.shown);
             rows.addAll(other.rows);
         }
 
         void join(StoredObservation row) {
-            shown.addAll(row.observation().aliases());
+            shown.addAll(row.observation().identifiers());
             rows.add(row);
         }
 
         Vulnerability vulnerability() {
             Map<String, StoredObservation> earliest = new HashMap<>();
-            StoredObservation exploited = null;
             for (StoredObservation row : rows) {
-                Observation observation = row.observation();
-                earliest.merge(observation.source(), row, (a, b) -> EARLIEST.compare(a, b) <= 0 ? a : b);
-                if (observation.exploited() && EXPLOITED.contains(observation.source())
-                        && (exploited == null || EARLIEST.compare(row, exploited) < 0)) {
-                    exploited = row;
+                earliest.merge(row.observation().source(), row, (a, b) -> EARLIEST.compare(a, b) <= 0 ? a : b);
+            }
+            StoredObservation exploited = null;
+            for (List<StoredObservation> candidates : List.of(rows, exploitedOnly)) {
+                for (StoredObservation row : candidates) {
+                    Observation observation = row.observation();
+                    if (observation.exploited() && EXPLOITED.contains(observation.source())
+                            && (exploited == null || EARLIEST.compare(row, exploited) < 0)) {
+                        exploited = row;
+                    }
                 }
             }
             List<Sighting> listed = new ArrayList<>();
