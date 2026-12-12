@@ -72,7 +72,7 @@ class DeploymentFilesTest {
 
     /** The proxy's image (plan C5B1, Global Constraints), pinned by its index digest. */
     private static final String CADDY_IMAGE =
-            "caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf";
+            "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7";
 
     /** The example's {@code witnyx} section as committed: empty when every block in it is comment. */
     @SuppressWarnings("unchecked")

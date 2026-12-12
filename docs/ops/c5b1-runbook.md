@@ -20,7 +20,7 @@ When plan C5B1 was written, the commands of steps 2, 3, 4.3, 4.4, 6 and 9 were r
 
 ## 1. What C5B1 changes
 
-- **A TLS proxy, off until you go public.** Caddy 2.11.8, the official image pinned by digest, as the service `proxy` in `compose.yaml`, with `deploy/proxy/Caddyfile`. It runs only in the compose profile `public`, which step 4 switches on. Then it alone publishes ports, 80 and 443, on IPv4 only. It:
+- **A TLS proxy, off until you go public.** Caddy 2.11.9, the official image pinned by digest, as the service `proxy` in `compose.yaml`, with `deploy/proxy/Caddyfile`. It runs only in the compose profile `public`, which step 4 switches on. Then it alone publishes ports, 80 and 443, on IPv4 only. It:
   - gets its certificate from Let's Encrypt and renews it, and redirects HTTP to HTTPS;
   - lets only a `POST` to exactly `/api/v1/deploys` send a body of up to 61 MiB, and every other request 1 MiB;
   - answers `404` itself to `/actuator`, `/actuator/*` and any path with a `;`, a backslash or a control character (`U+0000` to `U+001F`, written or encoded; a `%7F` passes, and the app refuses it with `400`);
