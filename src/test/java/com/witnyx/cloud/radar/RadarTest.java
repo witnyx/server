@@ -304,6 +304,20 @@ class RadarTest extends DatabaseTest {
         assertThat(tenant.onlyFinding().openedComponent()).isEqualTo(4);
     }
 
+    /** Syft writes an RPM's epoch as a qualifier, and OSV writes it in its versions (issue #10). */
+    @Test
+    void anEpochQualifierDecidesWhetherARangeIncludesTheVersion() {
+        String patched = name();
+        String affected = name();
+        insert(95, rpm(record(), patched, "0", "1:1.0-2", cve()), rpm(record(), affected, "1:1.0-1", "1:1.0-3", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy(sbom(rpmPurl(patched, "1.0-2"), rpmPurl(affected, "1.0-2")), null);
+
+        // 1:1.0-2 is the first package's fix and inside the second package's range
+        assertThat(radar.matchTenant(tenant.id)).isEqualTo(new RadarResult(1, 2, 0, 1, 0, 0));
+        assertThat(tenant.onlyFinding().packageKey()).isEqualTo("rpm:" + affected);
+    }
+
     // --- the subject of finding_opened ---
 
     @Test
@@ -631,6 +645,19 @@ class RadarTest extends DatabaseTest {
     private static Observation osv(String record, String name, String... aliases) {
         return new Observation("osv", OBSERVED, record, List.of(aliases), "npm:" + name, BEFORE_2, false, T1, SHA_A,
                 null);
+    }
+
+    /** An AlmaLinux package URL in epoch 1, written as syft writes it. */
+    private static String rpmPurl(String name, String version) {
+        return "pkg:rpm/almalinux/" + name + "@" + version + "?arch=x86_64&epoch=1";
+    }
+
+    /** An OSV record about {@code rpm:<name>}, observed at T1, with an RPM range as OSV writes it. */
+    private static Observation rpm(String record, String name, String introduced, String fixed, String... aliases) {
+        return new Observation("osv", OBSERVED, record, List.of(aliases), "rpm:" + name, Map.of("ranges",
+                List.of(Map.of("type", "ECOSYSTEM", "events",
+                        List.of(Map.of("introduced", introduced), Map.of("fixed", fixed)))), "versions", List.of()),
+                false, T1, SHA_A, null);
     }
 
     /** A store that stores as the real one does, but answers every {@code get} from {@code answer}. */

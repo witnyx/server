@@ -12,6 +12,7 @@ import com.witnyx.cloud.tenant.TenantDirectory;
 import com.witnyx.cloud.tenant.TenantInfo;
 import com.witnyx.cloud.tenant.TenantScope;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -33,9 +34,9 @@ import java.util.UUID;
  * <ul>
  *   <li>no component of the deploy has the finding's package key: one {@code removed} entry;</li>
  *   <li>components have it, and {@link KnownWhenService} says no vulnerability affecting any of their versions
- *       shares an identifier with the finding (compared exactly, as the radar joins them): one {@code fixed}
- *       entry. A version affected only by another vulnerability counts as fixed; the radar opens a finding of its
- *       own for that one;</li>
+ *       (each with the epoch its package URL was stored with) shares an identifier with the finding (compared
+ *       exactly, as the radar joins them): one {@code fixed} entry. A version affected only by another
+ *       vulnerability counts as fixed; the radar opens a finding of its own for that one;</li>
  *   <li>otherwise, or when such a component has no version to ask about, nothing.</li>
  * </ul>
  * The entry names the finding and the deploy, and the finding is closed with that entry's seq at the deploy's
@@ -115,9 +116,10 @@ public class Remediation {
         counts.deploys = 1;
         List<Finding> open = findings.open(tenant, deploy.serviceId(), deploy.environment());
         if (!open.isEmpty()) {
-            Map<String, List<Purl>> deployed = byPackage(deploys.components(tenant, deploy.deployId()));
+            Map<String, List<Deployed>> deployed = byPackage(deploys.components(tenant, deploy.deployId()));
             Map<UUID, Long> openingSeqs = new HashMap<>();
-            Map<Purl, KnownWhen> answers = new HashMap<>();
+            // by the package URL as stored: Purl's equality leaves the epoch out
+            Map<String, KnownWhen> answers = new HashMap<>();
             for (Finding finding : open) {
                 long openingSeq = openingSeqs.computeIfAbsent(finding.openedDeploy(),
                         opening -> deploys.evidenceSeq(tenant, opening).orElseThrow());
@@ -145,15 +147,18 @@ public class Remediation {
      *
      * @param components the deploy's components with the finding's package key, or null when it has none
      */
-    private String closedAs(Finding finding, List<Purl> components, Map<Purl, KnownWhen> answers) {
+    private String closedAs(Finding finding, List<Deployed> components, Map<String, KnownWhen> answers) {
         if (components == null) {
             return REMOVED;
         }
-        for (Purl purl : components) {
+        for (Deployed component : components) {
+            Purl purl = component.purl();
             if (purl.version() == null || purl.version().isBlank()) {
                 return null;
             }
-            for (Vulnerability vulnerability : answers.computeIfAbsent(purl, knownWhen::knownWhen).vulnerabilities()) {
+            KnownWhen answer = answers.computeIfAbsent(component.stored(),
+                    stored -> knownWhen.knownWhen(purl, PurlQualifiers.parse(stored)));
+            for (Vulnerability vulnerability : answer.vulnerabilities()) {
                 if (!Collections.disjoint(vulnerability.ids(), finding.ids())) {
                     return null;
                 }
@@ -176,13 +181,17 @@ public class Remediation {
      * The deploy's components by package key. A package URL that does not parse, or gives no package key, names no
      * package, as it gave no finding.
      */
-    private static Map<String, List<Purl>> byPackage(List<DeployComponent> components) {
-        Map<String, List<Purl>> byPackage = new HashMap<>();
+    private static Map<String, List<Deployed>> byPackage(List<DeployComponent> components) {
+        Map<String, List<Deployed>> byPackage = new HashMap<>();
         for (DeployComponent component : components) {
-            Purl.tryParse(component.purl()).ifPresent(purl -> PackageKey.of(purl)
-                    .ifPresent(key -> byPackage.computeIfAbsent(key, k -> new ArrayList<>()).add(purl)));
+            Purl.tryParse(component.purl()).ifPresent(purl -> PackageKey.of(purl).ifPresent(key -> byPackage
+                    .computeIfAbsent(key, k -> new ArrayList<>()).add(new Deployed(component.purl(), purl))));
         }
         return byPackage;
+    }
+
+    /** A deployed component's package URL as stored, with the epoch it may carry, and as parsed. */
+    private record Deployed(String stored, Purl purl) {
     }
 
     /** The counts of one deploy, and of the whole run. */

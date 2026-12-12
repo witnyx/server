@@ -5,6 +5,7 @@ import com.witnyx.cloud.ledger.KnownWhen.Sighting;
 import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
 import com.witnyx.cloud.ledger.osv.OsvRecordParser;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -197,7 +198,7 @@ class KnownWhenTest {
         assertThat(answer.vulnerabilities()).containsExactly(new Vulnerability(
                 List.of("CVE-2099-0001", "OSV-A"), List.of(seen("osv", "OSV-A", OBSERVED, T3, 1)), null));
         // handed every row, not only the package's, the function still keeps to the package
-        assertThat(KnownWhenService.compute(Purl.parse(LEFT_PAD_130), ledger.rows, ledger::byIdentifiers))
+        assertThat(KnownWhenService.compute(Purl.parse(LEFT_PAD_130), PurlQualifiers.NONE, ledger.rows, ledger::byIdentifiers))
                 .isEqualTo(answer);
     }
 
@@ -310,7 +311,8 @@ class KnownWhenTest {
                         enisa),
                 new Vulnerability(List.of("OSV-B"), List.of(seen("osv", "OSV-B", OBSERVED, T1, 1)), null));
         // the rule is the row ID, not the order the rows arrive in
-        assertThat(KnownWhenService.compute(Purl.parse(LEFT_PAD_130), ledger.byPackage(LEFT_PAD).reversed(),
+        assertThat(KnownWhenService.compute(Purl.parse(LEFT_PAD_130), PurlQualifiers.NONE,
+                ledger.byPackage(LEFT_PAD).reversed(),
                 ids -> ledger.byIdentifiers(ids).reversed())).isEqualTo(answer);
     }
 
@@ -324,19 +326,63 @@ class KnownWhenTest {
         assertThatThrownBy(() -> vulnerability.listed().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 
+    // --- an RPM epoch written as a package URL qualifier (issue #10) ---
+
+    /**
+     * Syft writes epoch 1 as a qualifier and OSV writes it in its versions: 1:1.1.1k-9.el8_7 is past the fix of
+     * AlmaLinux's ALSA-2022:5818 and inside the second range, while 1.1.1k-9.el8_7 (epoch 0) is the other way round.
+     */
+    @Test
+    void anEpochQualifierGoesInFrontOfTheVersionBeforeRangesAreMatched() {
+        Ledger ledger = openSslInEpoch1();
+
+        assertThat(ledger.knownWhen("pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?arch=x86_64&distro=almalinux-8&epoch=1")
+                .vulnerabilities()).extracting(Vulnerability::ids).containsExactly(List.of("RPM-INTRODUCED-IN-1"));
+        assertThat(ledger.knownWhen("pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7").vulnerabilities())
+                .extracting(Vulnerability::ids).containsExactly(List.of("ALSA-2022:5818"));
+    }
+
+    @Test
+    void anEpochOfZeroOrOnAVersionWithItsOwnChangesNothing() {
+        Ledger ledger = openSslInEpoch1();
+
+        assertThat(ledger.knownWhen("pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?epoch=0").vulnerabilities())
+                .extracting(Vulnerability::ids).containsExactly(List.of("ALSA-2022:5818"));
+        assertThat(ledger.knownWhen("pkg:rpm/almalinux/openssl@1:1.1.1k-9.el8_7?epoch=2").vulnerabilities())
+                .extracting(Vulnerability::ids).containsExactly(List.of("RPM-INTRODUCED-IN-1"));
+    }
+
+    /** Two OSV records about {@code rpm:openssl}: one fixed in 1:1.1.1k-7.el8_6, one from 1:1.1.1k-8.el8_7. */
+    private static Ledger openSslInEpoch1() {
+        Ledger ledger = new Ledger();
+        ledger.add(30, List.of(
+                new Observation("osv", OBSERVED, "ALSA-2022:5818", List.of(), "rpm:openssl",
+                        rpmRange("0", "1:1.1.1k-7.el8_6"), false, T1, SHA, null),
+                new Observation("osv", OBSERVED, "RPM-INTRODUCED-IN-1", List.of(), "rpm:openssl",
+                        rpmRange("1:1.1.1k-8.el8_7", "1:1.1.1k-12.el8_9"), false, T2, SHA, null)));
+        return ledger;
+    }
+
+    /** An RPM range as OSV writes it ({@code ECOSYSTEM}): from {@code introduced} up to, not including, {@code fixed}. */
+    private static Map<String, Object> rpmRange(String introduced, String fixed) {
+        return Map.of("ranges", List.of(Map.of("type", "ECOSYSTEM", "events",
+                List.of(Map.of("introduced", introduced), Map.of("fixed", fixed)))), "versions", List.of());
+    }
+
     @Test
     void aPurlWithoutAVersionIsRefused() {
         LedgerStore store = mock(LedgerStore.class);
         Purl unversioned = Purl.parse(LOG4J_CORE);
 
-        assertThatThrownBy(() -> new KnownWhenService(store).knownWhen(unversioned))
+        assertThatThrownBy(() -> new KnownWhenService(store).knownWhen(unversioned, PurlQualifiers.NONE))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("known-when needs a package URL with a version");
-        assertThatThrownBy(() -> KnownWhenService.compute(unversioned, List.of(), ids -> List.of()))
+        assertThatThrownBy(() -> KnownWhenService.compute(unversioned, PurlQualifiers.NONE, List.of(), ids -> List.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("known-when needs a package URL with a version");
         // the record's constructor allows a blank version, which "introduced 0" would otherwise match
-        assertThatThrownBy(() -> new KnownWhenService(store).knownWhen(new Purl("npm", null, "left-pad", " ")))
+        assertThatThrownBy(() -> new KnownWhenService(store).knownWhen(new Purl("npm", null, "left-pad", " "),
+                PurlQualifiers.NONE))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("known-when needs a package URL with a version");
         verifyNoInteractions(store);
@@ -349,7 +395,7 @@ class KnownWhenTest {
         Purl tooLong = new Purl("npm", null, "a".repeat(PackageKey.MAX_BYTES), "1.0.0");
         assertThat(PackageKey.of(tooLong)).isEmpty();
 
-        assertThat(new KnownWhenService(store).knownWhen(tooLong))
+        assertThat(new KnownWhenService(store).knownWhen(tooLong, PurlQualifiers.NONE))
                 .isEqualTo(new KnownWhen(tooLong.canonical(), List.of()));
         verifyNoInteractions(store);
     }
@@ -452,8 +498,8 @@ class KnownWhenTest {
 
         KnownWhen knownWhen(String purl) {
             Purl parsed = Purl.parse(purl);
-            return KnownWhenService.compute(parsed, byPackage(PackageKey.of(parsed).orElseThrow()),
-                    this::byIdentifiers);
+            return KnownWhenService.compute(parsed, PurlQualifiers.parse(purl),
+                    byPackage(PackageKey.of(parsed).orElseThrow()), this::byIdentifiers);
         }
     }
 }

@@ -24,6 +24,7 @@ import com.witnyx.cloud.tenant.TenantInfo;
 import com.witnyx.cloud.tenant.TenantScope;
 import com.witnyx.cloud.testing.MutableClock;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -325,7 +326,7 @@ class RemediationTest extends DatabaseTest {
         List<Finding> opened = findings.open(tenant.id);
         assertThat(opened).hasSize(2);
         DeployReceipt upgrade = tenant.deploy(purl(fixedName, FIXED), purl(stillName, FIXED));
-        assertThat(knownWhen.knownWhen(Purl.tryParse(purl(fixedName, FIXED)).orElseThrow()).vulnerabilities())
+        assertThat(knownWhen.knownWhen(Purl.tryParse(purl(fixedName, FIXED)).orElseThrow(), PurlQualifiers.NONE).vulnerabilities())
                 .as("the new version is affected, by another vulnerability")
                 .singleElement().satisfies(vulnerability -> assertThat(vulnerability.ids()).contains(otherRecord));
 
@@ -338,6 +339,39 @@ class RemediationTest extends DatabaseTest {
         assertThat(tenant.entries(EvidenceType.FIXED)).singleElement()
                 .satisfies(entry -> assertThat(entry.subject()).containsEntry("deploy", upgrade.deployId().toString())
                         .containsEntry("finding", fixedFinding.id().toString()));
+    }
+
+    // --- an RPM epoch written as a package URL qualifier (issue #10) ---
+
+    /** Syft writes epoch 1 as a qualifier, and OSV writes the fix as 1:1.0-2: without the epoch, 1.0-2 is below it. */
+    @Test
+    void anRpmVersionWhoseEpochReachesTheFixClosesTheFindingAsFixed() {
+        String name = name();
+        insert(158, rpm(record(), name, "1:1.0-2", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy(rpmPurl(name, "1.0-1"));
+        tenant.runJob();
+        Finding opened = tenant.onlyOpen();
+        tenant.deploy(rpmPurl(name, "1.0-2"));
+
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0));
+        assertThat(tenant.finding(opened.id()).closedAs()).isEqualTo("fixed");
+    }
+
+    /** {@link Purl}'s equality leaves the qualifiers out, so the answers are kept by the package URL as stored. */
+    @Test
+    void twoComponentsThatDifferOnlyByEpochAreAskedAboutApart() {
+        String name = name();
+        insert(159, rpm(record(), name, "1:1.0-2", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy(rpmPurl(name, "1.0-1"));
+        tenant.runJob();
+        Finding opened = tenant.onlyOpen();
+        // 1:1.0-2 is fixed, and 1.0-2 in epoch 0 is still affected
+        tenant.deploy(rpmPurl(name, "1.0-2"), "pkg:rpm/almalinux/" + name + "@1.0-2");
+
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0));
+        assertThat(findings.open(tenant.id)).extracting(Finding::id).containsExactly(opened.id());
     }
 
     @Test
@@ -416,7 +450,7 @@ class RemediationTest extends DatabaseTest {
         // fixed: neither may judge the finding.
         KnownWhenService knowsNothing = new KnownWhenService(ledger) {
             @Override
-            public KnownWhen knownWhen(Purl purl) {
+            public KnownWhen knownWhen(Purl purl, PurlQualifiers qualifiers) {
                 return new KnownWhen(purl.canonical(), List.of());
             }
         };
@@ -676,6 +710,19 @@ class RemediationTest extends DatabaseTest {
     private static Observation osv(String record, String name, Map<String, Object> affected, String... aliases) {
         return new Observation("osv", OBSERVED, record, List.of(aliases), "npm:" + name, affected, false, T1, SHA_A,
                 null);
+    }
+
+    /** An AlmaLinux package URL in epoch 1, written as syft writes it. */
+    private static String rpmPurl(String name, String version) {
+        return "pkg:rpm/almalinux/" + name + "@" + version + "?arch=x86_64&epoch=1";
+    }
+
+    /** An OSV record about {@code rpm:<name>} fixed in {@code fixed}, observed at T1, as OSV writes an RPM range. */
+    private static Observation rpm(String record, String name, String fixed, String... aliases) {
+        return new Observation("osv", OBSERVED, record, List.of(aliases), "rpm:" + name, Map.of("ranges",
+                List.of(Map.of("type", "ECOSYSTEM", "events",
+                        List.of(Map.of("introduced", "0"), Map.of("fixed", fixed)))), "versions", List.of()),
+                false, T1, SHA_A, null);
     }
 
     /** Records one document input and inserts the observations for it, as the builder does. */
