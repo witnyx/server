@@ -100,7 +100,9 @@ class OptionalFeatureNoticesTest {
         notices(true, true, true, List.of(primary()), true, "t", "", Duration.parse("PT6S"),
                 new MockEnvironment()).onApplicationReady();
         assertThat(linesContaining(output, NVD_START)).hasSize(2).last().matches(line -> line.endsWith("once every 6 seconds"));
-        assertThat(output.getAll()).doesNotContain("6.0 seconds").doesNotContain("6.50");
+        // The messages alone, without the log line's timestamp: 13:00:56.504 holds "6.50".
+        assertThat(linesContaining(output, NVD_START)).map(line -> line.substring(line.indexOf(NVD_START)))
+                .containsExactly(NVD_65, NVD_START + "6 seconds");
     }
 
     @Test
