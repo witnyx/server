@@ -60,6 +60,7 @@ import com.witnyx.cloud.testing.RecordingSleeper;
 import com.witnyx.cloud.testing.TestTimestampAuthority;
 import com.witnyx.cloud.testing.VerifyContainer;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -732,7 +733,7 @@ class DossierAcceptanceTest extends DatabaseTest {
 
     /** Today's ledger answer for {@code purl}: the vulnerability with this class's CVE, if any. */
     private Optional<Vulnerability> theVulnerability(String purl) {
-        List<Vulnerability> ours = knownWhen.knownWhen(Purl.parse(purl)).vulnerabilities().stream()
+        List<Vulnerability> ours = knownWhen.knownWhen(Purl.parse(purl), PurlQualifiers.parse(purl)).vulnerabilities().stream()
                 .filter(vulnerability -> vulnerability.ids().contains(cve)).toList();
         assertThat(ours).hasSizeLessThanOrEqualTo(1);
         return ours.stream().findFirst();

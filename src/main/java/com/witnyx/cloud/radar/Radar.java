@@ -5,6 +5,7 @@ import com.witnyx.cloud.evidence.ArtefactRef;
 import com.witnyx.cloud.evidence.EvidenceEntry;
 import com.witnyx.cloud.evidence.EvidenceLog;
 import com.witnyx.cloud.evidence.EvidenceType;
+import com.witnyx.cloud.ledger.KnownWhen;
 import com.witnyx.cloud.ledger.KnownWhen.Sighting;
 import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
 import com.witnyx.cloud.ledger.KnownWhenService;
@@ -14,6 +15,7 @@ import com.witnyx.cloud.tenant.TenantDirectory;
 import com.witnyx.cloud.tenant.TenantInfo;
 import com.witnyx.cloud.tenant.TenantScope;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -34,8 +36,9 @@ import java.util.UUID;
  * and 7). For each service and each environment in {@code witnyx.ledger.production-environments}, it reads the
  * latest {@code deploy} event ({@link ProductionDeploys#latest}), and then, in one scope per deploy:
  * <ol>
- *   <li>asks {@link KnownWhenService} about each component with a versioned package URL. A component whose package
- *       URL does not parse, has no version or gives no package key is skipped and counted;</li>
+ *   <li>asks {@link KnownWhenService} about each component with a versioned package URL, with the epoch the
+ *       package URL was stored with. A component whose package URL does not parse, has no version or gives no
+ *       package key is skipped and counted;</li>
  *   <li>joins each vulnerability that affects the component to the first open finding of the same service,
  *       environment and package key that shares an identifier with it (exactly, as the ledger groups them), or
  *       opens a finding with a {@code finding_opened} entry. A closed finding is never joined: the vulnerability
@@ -115,7 +118,8 @@ public class Radar {
                 continue;
             }
             counts.components++;
-            for (Vulnerability vulnerability : knownWhen.knownWhen(purl.get()).vulnerabilities()) {
+            KnownWhen answer = knownWhen.knownWhen(purl.get(), PurlQualifiers.parse(component.purl()));
+            for (Vulnerability vulnerability : answer.vulnerabilities()) {
                 int joined = joined(open, packageKey.get(), vulnerability);
                 if (joined < 0) {
                     open.add(openFinding(tenant, chain, deploy, component, packageKey.get(), vulnerability));

@@ -8,6 +8,7 @@ import com.witnyx.cloud.ledger.KnownWhen.Sighting.Precision;
 import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
 import com.witnyx.cloud.ledger.KnownWhenService;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -23,10 +24,11 @@ import java.util.Set;
 /**
  * Today's ledger answer for one finding, with the system entry behind each date (rulings 6 and 7).
  *
- * <p>The finding's component is asked about with {@link KnownWhenService#knownWhen}, and the first vulnerability of
- * the answer, in the ledger's order, that shares an identifier with the finding (ignoring case) is kept. A package
- * URL that is null, does not parse or has no version gives no answer, as the radar skips such a component; so does
- * an answer in which no vulnerability shares an identifier with the finding, after a ledger correction for example.
+ * <p>The finding's component is asked about with {@link KnownWhenService#knownWhen}, with the epoch its package URL
+ * was stored with, and the first vulnerability of the answer, in the ledger's order, that shares an identifier with
+ * the finding (ignoring case) is kept. A package URL that is null, does not parse or has no version gives no answer,
+ * as the radar skips such a component; so does an answer in which no vulnerability shares an identifier with the
+ * finding, after a ledger correction for example.
  *
  * <p>Each sighting names the system entry that recorded its document and the artefact of that entry which holds or
  * lists the document: the artefact whose SHA-256 is the document's ({@code body}: an archiver snapshot is the
@@ -68,7 +70,8 @@ public class KnownWhenCitations {
         for (String id : ids) {
             wanted.add(id.toLowerCase(Locale.ROOT));
         }
-        for (Vulnerability vulnerability : knownWhen.knownWhen(parsed.get()).vulnerabilities()) {
+        for (Vulnerability vulnerability : knownWhen.knownWhen(parsed.get(), PurlQualifiers.parse(purl))
+                .vulnerabilities()) {
             if (sharesOne(vulnerability.ids(), wanted)) {
                 return Optional.of(record(vulnerability));
             }

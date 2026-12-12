@@ -2,6 +2,7 @@ package com.witnyx.cloud.ingest;
 
 import com.witnyx.cloud.crypto.Sha256;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -179,17 +180,17 @@ class PartValueCapsTest {
     void aPackageUrlTooLongToKeepIsDroppedWithoutItsCanonicalForm() {
         Purl purl = new Purl("npm", "x/".repeat(400_000) + "y", "n", "1");
         Purl kept = new Purl("npm", "@scope", "n", "1");
-        assertThat(SbomIntake.storablePurl(purl)).isNull();
+        assertThat(SbomIntake.storablePurl(purl, PurlQualifiers.NONE)).isNull();
 
         long before = allocated();
-        String dropped = SbomIntake.storablePurl(purl);
+        String dropped = SbomIntake.storablePurl(purl, PurlQualifiers.NONE);
         long used = allocated() - before;
 
         assertThat(dropped).isNull();
         assertThat(used).as("bytes allocated by the drop").isLessThan(1L << 20);
         assertThat(SbomIntake.canonicalLengthAtLeast(purl)).isGreaterThan(SbomIntake.MAX_TEXT);
         assertThat(SbomIntake.canonicalLengthAtLeast(new Purl("npm", null, "n", "1"))).isEqualTo("pkg:npm/n@1".length());
-        assertThat(SbomIntake.storablePurl(kept)).isEqualTo("pkg:npm/%40scope/n@1");
+        assertThat(SbomIntake.storablePurl(kept, PurlQualifiers.NONE)).isEqualTo("pkg:npm/%40scope/n@1");
         for (Purl p : List.of(kept, new Purl("maven", "a//b//", "n", null), new Purl("npm", null, "a b", "1:2~3"),
                 new Purl("pypi", "x", "N_a", "1"))) {
             assertThat(SbomIntake.canonicalLengthAtLeast(p)).as(p.canonical())

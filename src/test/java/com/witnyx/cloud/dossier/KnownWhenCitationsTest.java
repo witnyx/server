@@ -11,6 +11,7 @@ import com.witnyx.cloud.ledger.LedgerStore;
 import com.witnyx.cloud.ledger.Observation;
 import com.witnyx.cloud.testing.MutableClock;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -188,7 +189,7 @@ class KnownWhenCitationsTest extends DatabaseTest {
         long seq = batchEntry(manifest);
         insert(seq, osv(first, firstCve, name, OSV_AT, firstDocument),
                 osv(second, secondCve, name, OSV_LATER, secondDocument));
-        assertThat(knownWhen.knownWhen(Purl.parse(purl(name))).vulnerabilities())
+        assertThat(knownWhen.knownWhen(Purl.parse(purl(name)), PurlQualifiers.NONE).vulnerabilities())
                 .extracting(Vulnerability::ids)
                 .containsExactly(List.of(firstCve, first), List.of(secondCve, second));
 
@@ -201,6 +202,22 @@ class KnownWhenCitationsTest extends DatabaseTest {
         assertThat(citations.forFinding(purl(name), List.of(firstCve)))
                 .map(KnownWhenRecord::ids)
                 .contains(List.of(firstCve, first));
+    }
+
+    /** A finding's package URL keeps the epoch it was stored with, and OSV writes the fix as 1:1.0-2 (issue #10). */
+    @Test
+    void theEpochOfTheStoredPackageUrlCounts() {
+        String name = name();
+        String record = recordId();
+        String cve = cve();
+        insert(batchEntry(sha256()), new Observation("osv", OBSERVED, record, List.of(cve), "rpm:" + name,
+                Map.of("ranges", List.of(Map.of("type", "ECOSYSTEM", "events",
+                        List.of(Map.of("introduced", "0"), Map.of("fixed", "1:1.0-2")))), "versions", List.of()),
+                false, OSV_AT, sha256(), null));
+        String stored = "pkg:rpm/almalinux/" + name + "@1.0-2";
+
+        assertThat(citations.forFinding(stored + "?epoch=1", List.of(cve))).isEmpty();
+        assertThat(citations.forFinding(stored, List.of(cve))).map(KnownWhenRecord::ids).contains(List.of(cve, record));
     }
 
     @Test

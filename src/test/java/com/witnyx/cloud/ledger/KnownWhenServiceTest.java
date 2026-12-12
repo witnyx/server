@@ -4,6 +4,7 @@ import com.witnyx.cloud.DatabaseTest;
 import com.witnyx.cloud.ledger.KnownWhen.Sighting;
 import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -55,7 +56,7 @@ class KnownWhenServiceTest extends DatabaseTest {
                 KEV_HISTORY_REF));
         insert(34, new Observation("nvd", RECONSTRUCTED, cve, List.of(), null, null, false, T1, SHA_B, null));
 
-        KnownWhen answer = service.knownWhen(Purl.parse("pkg:npm/" + name + "@1.3.0"));
+        KnownWhen answer = service.knownWhen(Purl.parse("pkg:npm/" + name + "@1.3.0"), PurlQualifiers.NONE);
 
         Sighting kev = new Sighting("cisa-kev", cve, RECONSTRUCTED, T1, SHA_B, KEV_HISTORY_REF, 33);
         assertThat(answer).isEqualTo(new KnownWhen("pkg:npm/" + name + "@1.3.0", List.of(new Vulnerability(
@@ -63,7 +64,7 @@ class KnownWhenServiceTest extends DatabaseTest {
                 List.of(kev, new Sighting("osv", record, OBSERVED, T2, SHA_A, null, 31),
                         new Sighting("nvd", cve, RECONSTRUCTED, T1, SHA_B, null, 34)),
                 kev))));
-        assertThat(service.knownWhen(Purl.parse("pkg:npm/" + name + "@2.0.0")))
+        assertThat(service.knownWhen(Purl.parse("pkg:npm/" + name + "@2.0.0"), PurlQualifiers.NONE))
                 .isEqualTo(new KnownWhen("pkg:npm/" + name + "@2.0.0", List.of()));
     }
 
@@ -79,7 +80,7 @@ class KnownWhenServiceTest extends DatabaseTest {
                 new Observation("cisa-kev", OBSERVED, cve, List.of(), null, null, true, T2, SHA_B, null),
                 new Observation("enisa-kev", OBSERVED, cve, List.of(record), null, null, true, T2, SHA_B, null));
 
-        Vulnerability vulnerability = service.knownWhen(Purl.parse("pkg:npm/" + name + "@1.0.0"))
+        Vulnerability vulnerability = service.knownWhen(Purl.parse("pkg:npm/" + name + "@1.0.0"), PurlQualifiers.NONE)
                 .vulnerabilities().getFirst();
 
         Sighting enisa = new Sighting("enisa-kev", cve, OBSERVED, T2, SHA_A, null, 42);
@@ -93,7 +94,7 @@ class KnownWhenServiceTest extends DatabaseTest {
     void aPackageTheLedgerHasNoRowsForListsNothing() {
         String purl = "pkg:npm/known-when-test-" + UUID.randomUUID() + "@1.0.0";
 
-        assertThat(service.knownWhen(Purl.parse(purl))).isEqualTo(new KnownWhen(purl, List.of()));
+        assertThat(service.knownWhen(Purl.parse(purl), PurlQualifiers.NONE)).isEqualTo(new KnownWhen(purl, List.of()));
     }
 
     /** Records one document input and inserts the observations for it, as the builder does. */

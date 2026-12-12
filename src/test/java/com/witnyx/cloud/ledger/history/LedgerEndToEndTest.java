@@ -34,6 +34,7 @@ import com.witnyx.cloud.tenant.TenantDirectory;
 import com.witnyx.cloud.testing.MutableClock;
 import com.witnyx.cloud.testing.RecordingSleeper;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -172,7 +173,7 @@ class LedgerEndToEndTest extends DatabaseTest {
         EvidenceEntry nvdEntry = entries.get(2);
         EvidenceEntry kevVersions = entries.get(4);
 
-        KnownWhen answer = knownWhen.knownWhen(Purl.parse(LOG4J_CORE));
+        KnownWhen answer = knownWhen.knownWhen(Purl.parse(LOG4J_CORE), PurlQualifiers.NONE);
 
         List<Vulnerability> ours = answer.vulnerabilities().stream()
                 .filter(vulnerability -> vulnerability.ids().contains(cve))

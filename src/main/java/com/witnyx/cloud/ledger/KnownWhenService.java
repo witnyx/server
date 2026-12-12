@@ -3,6 +3,7 @@ package com.witnyx.cloud.ledger;
 import com.witnyx.cloud.ledger.KnownWhen.Sighting;
 import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -29,7 +30,9 @@ import java.util.function.Function;
  *       version: the {@code osv} and {@code ghsa} observations about the purl's package key ({@link PackageKey#of})
  *       whose {@code affected} includes the version ({@link AffectedMatcher#affects}, ruling 26). Each one is judged
  *       on its own range, so an old version of a GitHub advisory can list a version that today's OSV record no
- *       longer does. A purl with no package key has no vulnerabilities.</li>
+ *       longer does. A purl with no package key has no vulnerabilities. The version is the one rpm or dpkg compares
+ *       ({@link PurlQualifiers#fullVersion}): an {@code epoch} qualifier goes in front of an rpm or deb version
+ *       that has none of its own, as OSV writes it in the ranges (issue #10).</li>
  *   <li><b>One vulnerability, several records.</b> Those observations whose identifiers (record ID and aliases)
  *       overlap are one vulnerability, and so are observations linked through others: when A shares an identifier
  *       with C, and C with B, then A, B and C are one.</li>
@@ -87,20 +90,24 @@ public class KnownWhenService {
      * Known-when for {@code purl}, from the ledger tables: {@link #compute} with {@link LedgerStore#byPackage} and
      * {@link LedgerStore#byIdentifiers}. A purl with no package key reads nothing.
      *
+     * @param qualifiers the qualifiers of the package URL as it was written or stored, which {@link Purl} leaves
+     *                   out: {@code PurlQualifiers.parse} of that text
      * @throws IllegalArgumentException when the purl has no version
      */
-    public KnownWhen knownWhen(Purl purl) {
+    public KnownWhen knownWhen(Purl purl, PurlQualifiers qualifiers) {
         requireVersion(purl);
+        Objects.requireNonNull(qualifiers, "qualifiers");
         Optional<String> packageKey = PackageKey.of(purl);
         if (packageKey.isEmpty()) {
             return new KnownWhen(purl.canonical(), List.of());
         }
-        return compute(purl, ledger.byPackage(packageKey.get()), ledger::byIdentifiers);
+        return compute(purl, qualifiers, ledger.byPackage(packageKey.get()), ledger::byIdentifiers);
     }
 
     /**
      * Known-when for {@code purl} under the rules above, without the database.
      *
+     * @param qualifiers          as for {@link #knownWhen}
      * @param packageObservations the observations about the purl's package key, as {@link LedgerStore#byPackage}
      *                            gives them; others are ignored
      * @param byIdentifiers       the observations whose record ID or any alias is one of the given identifiers, as
@@ -108,9 +115,10 @@ public class KnownWhenService {
      *                            when no range includes the version
      * @throws IllegalArgumentException when the purl has no version
      */
-    public static KnownWhen compute(Purl purl, List<StoredObservation> packageObservations,
+    public static KnownWhen compute(Purl purl, PurlQualifiers qualifiers, List<StoredObservation> packageObservations,
                                     Function<Collection<String>, List<StoredObservation>> byIdentifiers) {
-        String version = requireVersion(purl);
+        requireVersion(purl);
+        String version = Objects.requireNonNull(qualifiers, "qualifiers").fullVersion(purl);
         Objects.requireNonNull(packageObservations, "packageObservations");
         Objects.requireNonNull(byIdentifiers, "byIdentifiers");
         Optional<String> packageKey = PackageKey.of(purl);
@@ -150,12 +158,11 @@ public class KnownWhenService {
         return new KnownWhen(purl.canonical(), vulnerabilities);
     }
 
-    private static String requireVersion(Purl purl) {
+    private static void requireVersion(Purl purl) {
         Objects.requireNonNull(purl, "purl");
         if (purl.version() == null || purl.version().isBlank()) {
             throw new IllegalArgumentException("known-when needs a package URL with a version");
         }
-        return purl.version();
     }
 
     /** Puts a ranged row into a new group with every group it shares an identifier with, which merges them. */

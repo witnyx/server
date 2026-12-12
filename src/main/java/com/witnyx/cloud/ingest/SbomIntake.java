@@ -5,6 +5,7 @@ import com.witnyx.core.error.ErrorCode;
 import com.witnyx.core.error.WitnyxException;
 import com.witnyx.core.sbom.Component;
 import com.witnyx.core.sbom.Purl;
+import com.witnyx.core.sbom.PurlQualifiers;
 import com.witnyx.core.sbom.Sbom;
 import com.witnyx.core.sbom.SbomFormat;
 import com.witnyx.core.sbom.SbomLoader;
@@ -98,7 +99,8 @@ public final class SbomIntake {
         List<ParsedSbom.ComponentRow> rows = new ArrayList<>(parsed.components().size());
         int withPurl = 0;
         for (Component component : parsed.components()) {
-            String purl = component.hasVersionedPurl() ? storablePurl(component.purl()) : null;
+            String purl = component.hasVersionedPurl()
+                    ? storablePurl(component.purl(), component.qualifiers()) : null;
             if (purl != null) {
                 withPurl++;
             }
@@ -130,9 +132,22 @@ public final class SbomIntake {
         };
     }
 
-    /** The canonical package URL to keep, or null; see {@link #storable(String)}. */
-    static String storablePurl(Purl purl) {
-        return canonicalLengthAtLeast(purl) > MAX_TEXT ? null : storable(purl.canonical());
+    /**
+     * The package URL to keep, or null; see {@link #storable(String)}. It is the canonical form, which leaves out
+     * the qualifiers, with {@code ?epoch=N} after it when the epoch changes the version that rpm or dpkg compares
+     * ({@link PurlQualifiers#fullVersion}): an rpm or deb version without an epoch of its own, and an epoch other
+     * than 0. Syft writes an RPM's epoch only as that qualifier, and OSV's ranges carry it in their versions, so
+     * known-when needs it (issue #10). No other qualifier is kept.
+     */
+    static String storablePurl(Purl purl, PurlQualifiers qualifiers) {
+        if (canonicalLengthAtLeast(purl) > MAX_TEXT) {
+            return null;
+        }
+        String canonical = purl.canonical();
+        if (!Objects.equals(qualifiers.fullVersion(purl), purl.version())) {
+            canonical += "?epoch=" + qualifiers.epoch();
+        }
+        return storable(canonical);
     }
 
     /**

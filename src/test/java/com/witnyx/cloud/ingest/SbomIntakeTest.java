@@ -211,6 +211,45 @@ class SbomIntakeTest {
         assertThat(sbom.componentsWithPurl()).isEqualTo(1);
     }
 
+    /**
+     * Syft writes an RPM's epoch only as a qualifier, and OSV's ranges carry it in their versions (issue #10), so
+     * the epoch is kept when it changes the version rpm or dpkg compares. No other qualifier is kept.
+     */
+    @Test
+    void anEpochThatChangesTheVersionIsKeptAsTheOnlyQualifier() {
+        byte[] bytes = cycloneDx("1.6",
+                component("openssl", "1:1.1.1k-9.el8_7",
+                        "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?arch=x86_64&distro=almalinux-8&epoch=1"),
+                component("tzdata", "2023c-1.el8", "pkg:rpm/almalinux/tzdata@2023c-1.el8?arch=noarch&epoch=0"),
+                component("curl", "1:7.61.1-30.el8", "pkg:rpm/almalinux/curl@1%3A7.61.1-30.el8?epoch=1"),
+                component("bash", "2:5.2-1", "pkg:deb/debian/bash@5.2-1?epoch=2"),
+                component("left-pad", "1.3.0", "pkg:npm/left-pad@1.3.0?epoch=1"));
+
+        assertThat(SbomIntake.read(bytes).rows()).extracting(ComponentRow::purl).containsExactly(
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?epoch=1",
+                // rpm and dpkg read a missing epoch as 0
+                "pkg:rpm/almalinux/tzdata@2023c-1.el8",
+                // a version with an epoch of its own keeps it
+                "pkg:rpm/almalinux/curl@1:7.61.1-30.el8",
+                "pkg:deb/debian/bash@5.2-1?epoch=2",
+                // only rpm and deb versions have an epoch
+                "pkg:npm/left-pad@1.3.0");
+    }
+
+    /** The epoch is part of the version, so a package URL too long to keep with it is dropped, never kept without. */
+    @Test
+    void aPackageUrlTooLongWithItsEpochCountsAsNone() {
+        // "pkg:rpm/", the name, "@1.0-1" and "?epoch=1": 2,048 characters with the shorter name, 2,049 with the other
+        String fits = "a".repeat(SbomIntake.MAX_TEXT - 22);
+        String over = "b".repeat(SbomIntake.MAX_TEXT - 21);
+        byte[] bytes = cycloneDx("1.6",
+                component("fits", "1:1.0-1", "pkg:rpm/" + fits + "@1.0-1?epoch=1"),
+                component("over", "1:1.0-1", "pkg:rpm/" + over + "@1.0-1?epoch=1"));
+
+        assertThat(SbomIntake.read(bytes).rows()).extracting(ComponentRow::purl)
+                .containsExactly("pkg:rpm/" + fits + "@1.0-1?epoch=1", null);
+    }
+
     @Test
     void textIsCutWithoutSplittingASurrogatePair() {
         String face = new String(Character.toChars(0x1F600));
