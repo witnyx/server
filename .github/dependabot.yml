@@ -28,6 +28,11 @@ updates:
     open-pull-requests-limit: 3
     commit-message:
       prefix: build
+    # A new PostgreSQL major version needs every server's data upgraded, by pg_upgrade or a dump and restore: that is
+    # the owner's decision, with a guide of its own, not a weekly pull request. Updates within 18 still come.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   # pnpm refuses versions younger than 14 days (web/pnpm-workspace.yaml); the cooldown matches it.
   - package-ecosystem: npm
     directory: /web
