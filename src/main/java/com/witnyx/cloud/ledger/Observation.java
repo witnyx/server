@@ -3,10 +3,12 @@ package com.witnyx.cloud.ledger;
 import com.witnyx.cloud.crypto.Sha256;
 import com.witnyx.cloud.feeds.Identifiers;
 import com.witnyx.cloud.json.CanonicalJson;
+import com.witnyx.core.feeds.osv.OsvVulnerability;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +42,11 @@ import java.util.TreeSet;
  * @param artefactSha256 the stored document it was derived from
  * @param historyRef     where in a history it was found, such as {@code cisagov/kev-data@<commit>}; null for an
  *                       observed row, otherwise 1 to 300 characters
+ * @param upstream       the CVE and GitHub advisory IDs of an OSV record's {@code upstream}, in OSV's order, each
+ *                       once, as {@link #upstreamOf} keeps them (issue #17). Distribution records name their CVE
+ *                       there, not in {@code aliases}. Empty for every source but {@code osv} and {@code ghsa}. It
+ *                       keeps what OSV said: which of them are identifiers is decided when the row is read
+ *                       ({@link #identifiers()}, {@link #exploitedLookups()})
  */
 public record Observation(
         String source,
@@ -51,7 +58,8 @@ public record Observation(
         boolean exploited,
         Instant asOf,
         String artefactSha256,
-        String historyRef) {
+        String historyRef,
+        List<String> upstream) {
 
     public static final String OBSERVED = "observed";
     public static final String RECONSTRUCTED = "reconstructed";
@@ -60,6 +68,8 @@ public record Observation(
     public static final Set<String> SOURCES = Set.of("cisa-kev", "enisa-kev", "osv", "ghsa", "euvd", "nvd");
 
     private static final int MAX_HISTORY_REF = 300;
+    /** The sources whose rows can have upstream IDs: those read from OSV records. */
+    private static final Set<String> UPSTREAM_SOURCES = Set.of("osv", "ghsa");
 
     public Observation {
         if (source == null || !SOURCES.contains(source)) {
@@ -97,11 +107,81 @@ public record Observation(
             throw new IllegalArgumentException(
                     "history ref must be null or 1 to 300 characters without NUL or lone surrogates");
         }
+        Objects.requireNonNull(upstream, "upstream");
+        if (!upstreamOf(upstream).equals(upstream)) {
+            throw new IllegalArgumentException("upstream must hold CVE and GHSA IDs that match "
+                    + "[A-Za-z][A-Za-z0-9._:-]{1,127}, each once");
+        }
+        if (!upstream.isEmpty() && !UPSTREAM_SOURCES.contains(source)) {
+            throw new IllegalArgumentException("upstream must be empty for a source other than osv and ghsa");
+        }
+        upstream = List.copyOf(upstream);
+    }
+
+    /** A row without upstream IDs: every source but OSV's, and an OSV record that names none. */
+    public Observation(String source, String grade, String recordId, List<String> aliases, String packageKey,
+                       Map<String, Object> affected, boolean exploited, Instant asOf, String artefactSha256,
+                       String historyRef) {
+        this(source, grade, recordId, aliases, packageKey, affected, exploited, asOf, artefactSha256, historyRef,
+                List.of());
     }
 
     /**
-     * The SHA-256 of the canonical JSON of {@code {aliases, packageKey, affected, exploited}}: what was said, not
-     * who said it, when or where. With source, grade, record ID and package key, it is the dedupe key (ruling 25).
+     * What a row keeps of an OSV record's {@code upstream}: the IDs witnyx-core keeps (CVE and GitHub advisory
+     * IDs, each once, in order) that are also identifiers ({@link Identifiers#OSV_ID}), so the table can hold them.
+     * Null elements are dropped.
+     */
+    public static List<String> upstreamOf(Collection<String> ids) {
+        List<String> identifiers = new ArrayList<>(ids.size());
+        for (String id : ids) {
+            if (id != null && Identifiers.OSV_ID.matcher(id).matches()) {
+                identifiers.add(id);
+            }
+        }
+        return new OsvVulnerability(null, List.of(), identifiers, null, List.of(), List.of()).upstream();
+    }
+
+    /**
+     * The IDs that name this record's flaw, sorted: {@link #identifiers(String, Collection, List)} of this row.
+     * Known-when groups ranged rows on them, and the other sources join through them.
+     */
+    public List<String> identifiers() {
+        return identifiers(recordId, aliases, upstream);
+    }
+
+    /**
+     * The IDs that name a record's flaw, sorted, by witnyx-core's rule ({@code OsvVulnerability.ids()}): the record
+     * ID, its aliases, and its upstream IDs when they name one flaw (one CVE at most and one GitHub advisory at
+     * most). The upstream IDs of an advisory that fixes several flaws are left out: they would join unrelated flaws.
+     *
+     * @param aliases  the row's aliases, as stored
+     * @param upstream the row's upstream IDs, as stored
+     */
+    public static List<String> identifiers(String recordId, Collection<String> aliases, List<String> upstream) {
+        return List.copyOf(new TreeSet<>(rule(recordId, aliases, upstream).ids()));
+    }
+
+    /**
+     * The CVEs to look up only on the exploited lists, sorted: those of an advisory that fixes several flaws, which
+     * witnyx-core's {@code OsvVulnerability.allCveIds()} names and {@link #identifiers()} does not. Empty for
+     * every other row.
+     */
+    public List<String> exploitedLookups() {
+        OsvVulnerability rule = rule(recordId, aliases, upstream);
+        Set<String> lookups = new TreeSet<>(rule.allCveIds());
+        lookups.removeAll(rule.ids());
+        return List.copyOf(lookups);
+    }
+
+    private static OsvVulnerability rule(String recordId, Collection<String> aliases, List<String> upstream) {
+        return new OsvVulnerability(recordId, List.copyOf(aliases), upstream, null, List.of(), List.of());
+    }
+
+    /**
+     * The SHA-256 of the canonical JSON of {@code {aliases, packageKey, affected, exploited}}, with
+     * {@code upstream} too when it is not empty: what was said, not who said it, when or where. With source, grade,
+     * record ID and package key, it is the dedupe key (ruling 25). A row without upstream IDs keeps the hash it had
+     * before the column existed, so it is not stored again.
      */
     public String contentSha256() {
         Map<String, Object> content = new LinkedHashMap<>();
@@ -109,6 +189,9 @@ public record Observation(
         content.put("packageKey", packageKey);
         content.put("affected", affected);
         content.put("exploited", exploited);
+        if (!upstream.isEmpty()) {
+            content.put("upstream", upstream);
+        }
         return Sha256.hex(CanonicalJson.canonicalBytes(content));
     }
 

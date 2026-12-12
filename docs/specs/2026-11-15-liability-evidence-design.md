@@ -124,7 +124,7 @@ An entry is proven to exist no later than the first anchor whose leaf is that en
   - KEV from `cisagov/kev-data` git history from January 2025, and from the catalog's `dateAdded` field before that;
   - GitHub advisories from the `github/advisory-database` git history;
   - NVD publication and change dates from the CVE Change History API (dates only; matching does not use CPE, consistent with the CLI).
-- **Observation row:** `source`, `source_record_id`, `aliases`, `ecosystem`, `package`, `affected ranges` (OSV-style), `exploited`, `grade` (`observed` | `reconstructed`), `as_of`, `snapshot sha256` or `history ref`.
+- **Observation row:** `source`, `source_record_id`, `aliases`, `ecosystem`, `package`, `affected ranges` (OSV-style), `exploited`, `grade` (`observed` | `reconstructed`), `as_of`, `snapshot sha256` or `history ref`, and `upstream`: the CVE and GHSA IDs an OSV record names there, as distribution records name their CVE (issue #17). Which of them are identifiers is witnyx-core's rule, applied when rows are read: those of one flaw are; the CVEs of an advisory for several flaws are looked up only on the exploited lists, and mark that advisory exploited without dating it.
 - **Known-when for `purl@version`** is the earliest observation per source whose ranges include the version, plus the earliest observation marking it exploited. The grade is always shown.
 - Exploited means listed in CISA KEV **or** ENISA's exploited list. For liability evidence, an ENISA-only listing counts as public knowledge, whatever the CLI's default ends up being (owner question 1 from Plan 2B).
 

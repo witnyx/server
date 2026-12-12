@@ -251,6 +251,107 @@ class OsvRecordParserTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // --- upstream (issue #17): real records from OSV's API, 2026-12-12; RHSA-2023:5453 cut to its glibc entry ---
+
+    /** Debian's record names its CVE in {@code upstream}, not in {@code aliases}; every entry keeps it. */
+    @Test
+    void aDistributionRecordKeepsTheCveItNamesInUpstream() throws LedgerRejectedException {
+        List<Observation> observations = parse("DEBIAN-CVE-2023-4911.json", "DEBIAN-CVE-2023-4911");
+
+        assertThat(observations).hasSize(3).allSatisfy(observation -> {
+            assertThat(observation.packageKey()).isEqualTo("deb:glibc");
+            assertThat(observation.aliases()).containsExactly("DEBIAN-CVE-2023-4911");
+            assertThat(observation.upstream()).containsExactly("CVE-2023-4911");
+            assertThat(observation.identifiers()).containsExactly("CVE-2023-4911", "DEBIAN-CVE-2023-4911");
+        });
+    }
+
+    /** A Debian advisory names its CVE and Debian's own record; only the CVE is kept. */
+    @Test
+    void anUpstreamIdThatIsNeitherACveNorAGitHubAdvisoryIsDropped() throws LedgerRejectedException {
+        List<Observation> observations = parse("DSA-5514-1.json", "DSA-5514-1");
+
+        assertThat(observations).extracting(Observation::upstream)
+                .containsExactly(List.of("CVE-2023-4911"), List.of("CVE-2023-4911"));
+        assertThat(observations.getFirst().identifiers()).containsExactly("CVE-2023-4911", "DSA-5514-1");
+    }
+
+    /** Red Hat's advisory fixes four flaws: all four are kept, in OSV's order, and none is an identifier. */
+    @Test
+    void anAdvisoryForSeveralFlawsKeepsEachCveInOsvsOrder() throws LedgerRejectedException {
+        List<Observation> observations = parse("RHSA-2023_5453.json", "RHSA-2023:5453");
+
+        assertThat(observations).singleElement().satisfies(observation -> {
+            assertThat(observation.packageKey()).isEqualTo("rpm:glibc");
+            assertThat(observation.upstream())
+                    .containsExactly("CVE-2023-4527", "CVE-2023-4806", "CVE-2023-4813", "CVE-2023-4911");
+            assertThat(observation.identifiers()).containsExactly("RHSA-2023:5453");
+            assertThat(observation.exploitedLookups())
+                    .containsExactly("CVE-2023-4527", "CVE-2023-4806", "CVE-2023-4813", "CVE-2023-4911");
+        });
+    }
+
+    /** AlmaLinux's advisory for PwnKit fixes one flaw, so its CVE is an identifier. */
+    @Test
+    void anAdvisoryForOneFlawGivesItsCveAsAnIdentifier() throws LedgerRejectedException {
+        List<Observation> observations = parse("ALSA-2022_0267.json", "ALSA-2022:0267");
+
+        assertThat(observations).hasSize(4).allSatisfy(observation -> {
+            assertThat(observation.upstream()).containsExactly("CVE-2021-4034");
+            assertThat(observation.identifiers()).containsExactly("ALSA-2022:0267", "CVE-2021-4034");
+        });
+    }
+
+    /** OSV's order, each once; what is not a CVE or GHSA identifier is dropped, as the core drops it. */
+    @Test
+    void upstreamKeepsCveAndGhsaIdsInOrderOnceEach() throws LedgerRejectedException {
+        String record = """
+                {"id": "OSV-2099-1", "upstream": ["GHSA-2222-3333-4444", "CVE-2099-0002", "DEBIAN-CVE-2099-0002",
+                  "CVE-2099-0002", 7, null, {"id": "CVE-2099-0003"}, "cve-2099-0004", "CVE-2099-%s", "CVE-2099-0001"],
+                 "affected": [{"package": {"ecosystem": "npm", "name": "left-pad"}}]}"""
+                .formatted("5".repeat(130));
+
+        assertThat(parser.parse(input(utf8(record), "OSV-2099-1@x"))).singleElement()
+                .extracting(Observation::upstream)
+                .isEqualTo(List.of("GHSA-2222-3333-4444", "CVE-2099-0002", "CVE-2099-0001"));
+    }
+
+    /** An {@code upstream} that is not an array gives none; the record is still read, as before the column. */
+    @ParameterizedTest
+    @ValueSource(strings = {"\"CVE-2099-0001\"", "{}", "null", "3"})
+    void anUpstreamThatIsNotAnArrayGivesNone(String upstream) throws LedgerRejectedException {
+        String record = "{\"id\": \"OSV-2099-1\", \"upstream\": " + upstream
+                + ", \"affected\": [{\"package\": {\"ecosystem\": \"npm\", \"name\": \"left-pad\"}}]}";
+
+        assertThat(parser.parse(input(utf8(record), "OSV-2099-1@x"))).singleElement()
+                .extracting(Observation::upstream)
+                .isEqualTo(List.of());
+    }
+
+    /** A record without {@code upstream}, such as GitHub's, keeps the content hash it had before the column. */
+    @Test
+    void aRecordWithoutUpstreamKeepsItsContentHash() throws LedgerRejectedException {
+        byte[] body = fixture("GHSA-jfh8-c2jp-5v3q.json");
+
+        for (Observation observation : parser.parse(input(body, RECORD_KEY))) {
+            assertThat(observation.upstream()).isEmpty();
+            assertThat(observation.contentSha256()).isEqualTo(new Observation(observation.source(),
+                    observation.grade(), observation.recordId(), observation.aliases(), observation.packageKey(),
+                    observation.affected(), observation.exploited(), observation.asOf(),
+                    observation.artefactSha256(), observation.historyRef()).contentSha256());
+        }
+    }
+
+    private List<Observation> parse(String fixture, String id) throws LedgerRejectedException {
+        byte[] body = fixture(fixture);
+        List<Observation> observations = parser.parse(input(body, id + "@2026-12-12T00:00:00Z"));
+        assertThat(observations).isNotEmpty().allSatisfy(observation -> {
+            assertThat(observation.recordId()).isEqualTo(id);
+            assertThat(observation.artefactSha256()).isEqualTo(Sha256.hex(body));
+        });
+        return observations;
+    }
+
     private static ParseInput input(byte[] body, String itemKey) {
         return new ParseInput("osv", 42, RECORDED_AT, Sha256.hex(body), body, itemKey,
                 "2025-10-22T19:37:02.616807Z", Map.of());

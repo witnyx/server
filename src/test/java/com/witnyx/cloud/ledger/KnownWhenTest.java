@@ -352,6 +352,98 @@ class KnownWhenTest {
                 .extracting(Vulnerability::ids).containsExactly(List.of("RPM-INTRODUCED-IN-1"));
     }
 
+    // --- upstream (issue #17): distribution records name their CVE there, not in aliases ---
+
+    /**
+     * Looney Tunables in Debian 12: Debian's record and its advisory each name CVE-2023-4911 in {@code upstream}
+     * only. One flaw each, so they are one vulnerability, shown with the CVE, and CISA's listing and NVD's record
+     * join it through the CVE.
+     */
+    @Test
+    void aDistributionRecordAndItsAdvisoryAreOneVulnerabilityShownWithTheirCve() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(30, osvRecord(30, "/ledger/osv/DEBIAN-CVE-2023-4911.json", "DEBIAN-CVE-2023-4911"));
+        ledger.add(31, osvRecord(31, "/ledger/osv/DSA-5514-1.json", "DSA-5514-1"));
+        ledger.add(32, List.of(
+                about("cisa-kev", OBSERVED, "CVE-2023-4911", List.of(), true, T2),
+                about("nvd", RECONSTRUCTED, "CVE-2023-4911", List.of(), false, T1)));
+
+        KnownWhen answer = ledger.knownWhen("pkg:deb/debian/glibc@2.36-9%2Bdeb12u1?arch=amd64&distro=debian-12");
+
+        Sighting kev = seen("cisa-kev", "CVE-2023-4911", OBSERVED, T2, 32);
+        assertThat(answer.vulnerabilities()).containsExactly(new Vulnerability(
+                List.of("CVE-2023-4911", "DEBIAN-CVE-2023-4911", "DSA-5514-1"),
+                List.of(kev,
+                        new Sighting("osv", "DEBIAN-CVE-2023-4911", OBSERVED, OSV_RECORDED,
+                                sha256("/ledger/osv/DEBIAN-CVE-2023-4911.json"), null, 30),
+                        seen("nvd", "CVE-2023-4911", RECONSTRUCTED, T1, 32)),
+                kev));
+    }
+
+    /**
+     * Red Hat's advisory fixes four flaws. CISA's listing of one of them marks it exploited and the exploited
+     * sighting names that CVE, but the listing is not when this advisory was known: it is not listed, and the four
+     * CVEs are not shown. EUVD and NVD do not join through them at all.
+     */
+    @Test
+    void anAdvisoryForSeveralFlawsIsExploitedThroughItsCvesWithoutListingOrShowingThem()
+            throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(40, osvRecord(40, "/ledger/osv/RHSA-2023_5453.json", "RHSA-2023:5453"));
+        ledger.add(41, List.of(
+                about("enisa-kev", OBSERVED, "CVE-2023-4911", List.of(), true, T3),
+                about("cisa-kev", OBSERVED, "CVE-2023-4911", List.of(), true, T2),
+                about("cisa-kev", OBSERVED, "CVE-2023-4806", List.of(), false, T1),
+                about("nvd", RECONSTRUCTED, "CVE-2023-4911", List.of(), false, T1),
+                about("euvd", OBSERVED, "EUVD-2023-4911", List.of("CVE-2023-4911"), true, T1)));
+
+        KnownWhen answer = ledger.knownWhen("pkg:rpm/redhat/glibc@2.34-60.el9?arch=x86_64&distro=rhel-9.2");
+
+        assertThat(answer.vulnerabilities()).containsExactly(new Vulnerability(
+                List.of("RHSA-2023:5453"),
+                List.of(new Sighting("osv", "RHSA-2023:5453", OBSERVED, OSV_RECORDED,
+                        sha256("/ledger/osv/RHSA-2023_5453.json"), null, 40)),
+                seen("cisa-kev", "CVE-2023-4911", OBSERVED, T2, 41)));
+        assertThat(ledger.asked).containsExactly(Set.of("RHSA-2023:5453",
+                "CVE-2023-4527", "CVE-2023-4806", "CVE-2023-4813", "CVE-2023-4911"));
+    }
+
+    /**
+     * Two advisories for several flaws that share a CVE stay two vulnerabilities, and a record of that one CVE is a
+     * third. CISA's listing of the CVE joins the third and marks all three exploited, merging none.
+     */
+    @Test
+    void advisoriesForSeveralFlawsThatShareACveStayApart() {
+        Ledger ledger = new Ledger();
+        ledger.add(1, List.of(
+                fromUpstream("ADV-2099-1", List.of("CVE-2099-0001", "CVE-2099-0002"), T1),
+                fromUpstream("ADV-2099-2", List.of("CVE-2099-0002", "CVE-2099-0003"), T2),
+                fromUpstream("ONE-2099-3", List.of("CVE-2099-0002"), T3)));
+        ledger.add(2, List.of(about("cisa-kev", OBSERVED, "CVE-2099-0002", List.of(), true, T4)));
+
+        KnownWhen answer = ledger.knownWhen(LEFT_PAD_130);
+
+        Sighting kev = seen("cisa-kev", "CVE-2099-0002", OBSERVED, T4, 2);
+        assertThat(answer.vulnerabilities()).containsExactly(
+                new Vulnerability(List.of("ADV-2099-1"), List.of(seen("osv", "ADV-2099-1", OBSERVED, T1, 1)), kev),
+                new Vulnerability(List.of("ADV-2099-2"), List.of(seen("osv", "ADV-2099-2", OBSERVED, T2, 1)), kev),
+                new Vulnerability(List.of("CVE-2099-0002", "ONE-2099-3"),
+                        List.of(kev, seen("osv", "ONE-2099-3", OBSERVED, T3, 1)), kev));
+    }
+
+    /** The observations of a stored OSV record, as the ledger's parser derives them at OSV_RECORDED. */
+    private static List<Observation> osvRecord(long systemSeq, String file, String id) throws LedgerRejectedException {
+        byte[] record = resource(file);
+        return new OsvRecordParser().parse(new ParseInput("osv", systemSeq, OSV_RECORDED, Sha256.hex(record), record,
+                id + "@2026-12-12T00:00:00Z", "2026-12-12T00:00:00Z", Map.of()));
+    }
+
+    /** An OSV record about {@code npm:left-pad}, every version before 2.0.0, whose CVEs are in {@code upstream}. */
+    private static Observation fromUpstream(String recordId, List<String> upstream, Instant asOf) {
+        return new Observation("osv", OBSERVED, recordId, List.of(), LEFT_PAD, BEFORE_2, false, asOf, SHA, null,
+                upstream);
+    }
+
     /** Two OSV records about {@code rpm:openssl}: one fixed in 1:1.1.1k-7.el8_6, one from 1:1.1.1k-8.el8_7. */
     private static Ledger openSslInEpoch1() {
         Ledger ledger = new Ledger();

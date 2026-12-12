@@ -6,6 +6,7 @@ import com.witnyx.cloud.ledger.BatchRecorder;
 import com.witnyx.cloud.ledger.LedgerJson;
 import com.witnyx.cloud.ledger.LedgerRejectedException;
 import com.witnyx.cloud.ledger.LedgerStore;
+import com.witnyx.cloud.ledger.Observation;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -66,18 +67,22 @@ public class OsvTargets {
     }
 
     /**
-     * The CVE IDs among the latest IDs and their aliases, sorted. The aliases come from the {@code osv}
-     * observations of those IDs and from the records stored at the listed {@code modified}, so a record fetched by
-     * today's run counts before the ledger is built from it.
+     * The CVE IDs among the latest IDs and their identifiers ({@link Observation#identifiers()}: aliases, and the
+     * upstream IDs that name one flaw), sorted. The identifiers come from the {@code osv} observations of those IDs
+     * and from the records stored at the listed {@code modified}, so a record fetched by today's run counts before
+     * the ledger is built from it. The CVEs of an advisory that fixes several flaws are not targets: they join only
+     * the exploited lists, which are fetched whole (issue #17).
      */
     public Set<String> cveIds() {
         Map<String, String> latest = latest();
         Set<String> ids = new TreeSet<>(latest.keySet());
         if (!latest.isEmpty()) {
-            ids.addAll(ledger.aliasesOf(latest.keySet(), OsvSnapshotter.SOURCE));
+            ids.addAll(ledger.identifiersOf(latest.keySet(), OsvSnapshotter.SOURCE));
         }
         for (Map.Entry<String, String> listed : latest.entrySet()) {
-            record(listed.getKey(), listed.getValue()).ifPresent(record -> ids.addAll(aliases(record)));
+            String id = listed.getKey();
+            record(id, listed.getValue()).ifPresent(record -> ids.addAll(
+                    Observation.identifiers(id, identifiers(record, "aliases"), upstream(record))));
         }
         Set<String> cves = new TreeSet<>();
         for (String id : ids) {
@@ -157,17 +162,23 @@ public class OsvTargets {
         return Optional.of(record);
     }
 
-    private static List<String> aliases(JsonNode record) {
-        List<String> aliases = new ArrayList<>();
-        JsonNode nodes = record.get("aliases");
+    /** The elements of the record's {@code field}, when it is an array, that are identifiers. */
+    private static List<String> identifiers(JsonNode record, String field) {
+        List<String> identifiers = new ArrayList<>();
+        JsonNode nodes = record.get(field);
         if (nodes != null && nodes.isArray()) {
-            for (JsonNode alias : nodes.values()) {
-                if (alias.isString() && Identifiers.OSV_ID.matcher(alias.stringValue()).matches()) {
-                    aliases.add(alias.stringValue());
+            for (JsonNode node : nodes.values()) {
+                if (node.isString() && Identifiers.OSV_ID.matcher(node.stringValue()).matches()) {
+                    identifiers.add(node.stringValue());
                 }
             }
         }
-        return aliases;
+        return identifiers;
+    }
+
+    /** The record's upstream IDs, as {@link OsvRecordParser} keeps them. */
+    private static List<String> upstream(JsonNode record) {
+        return Observation.upstreamOf(identifiers(record, "upstream"));
     }
 
     private static Optional<String> advisoryPath(JsonNode record, String ghsaId) {

@@ -251,23 +251,66 @@ class LedgerStoreTest extends DatabaseTest {
     }
 
     @Test
-    void aliasesOfGathersTheAliasesOfTheGivenRecordsInOneSource() {
+    void identifiersOfGathersTheIdentifiersOfTheGivenRecordsInOneSource() {
         String first = recordId();
         String second = recordId();
         String elsewhere = recordId();
+        String oneFlaw = recordId();
+        String severalFlaws = recordId();
         ledger.insert(documentInput(19), 19, List.of(
                 withPackage("osv", Observation.OBSERVED, first, List.of("CVE-2098-1000001"), null),
                 withPackage("osv", Observation.OBSERVED, first, List.of("CVE-2098-1000001", "CVE-2098-1000002"),
                         packageKey()),
                 withPackage("osv", Observation.OBSERVED, second, List.of("GHSA-2222-3333-4444"), null),
                 withPackage("ghsa", Observation.OBSERVED, first, List.of("CVE-2098-1000003"), null),
-                withPackage("osv", Observation.OBSERVED, elsewhere, List.of("CVE-2098-1000004"), null)));
+                withPackage("osv", Observation.OBSERVED, elsewhere, List.of("CVE-2098-1000004"), null),
+                withUpstream(oneFlaw, List.of("CVE-2098-1000005")),
+                withUpstream(severalFlaws, List.of("CVE-2098-1000006", "CVE-2098-1000007"))));
 
-        assertThat(ledger.aliasesOf(List.of(first, second), "osv")).containsExactlyInAnyOrder(
+        assertThat(ledger.identifiersOf(List.of(first, second), "osv")).containsExactlyInAnyOrder(
                 "CVE-2098-1000001", "CVE-2098-1000002", "GHSA-2222-3333-4444", first, second);
-        assertThat(ledger.aliasesOf(List.of(first), "ghsa")).containsExactly("CVE-2098-1000003", first);
-        assertThat(ledger.aliasesOf(List.of(first), "nvd")).isEmpty();
-        assertThat(ledger.aliasesOf(List.of(), "osv")).isEmpty();
+        assertThat(ledger.identifiersOf(List.of(first), "ghsa")).containsExactly("CVE-2098-1000003", first);
+        assertThat(ledger.identifiersOf(List.of(first), "nvd")).isEmpty();
+        assertThat(ledger.identifiersOf(List.of(), "osv")).isEmpty();
+        // the CVE upstream names for one flaw is an identifier; those of an advisory for several flaws are not
+        assertThat(ledger.identifiersOf(List.of(oneFlaw, severalFlaws), "osv"))
+                .containsExactlyInAnyOrder("CVE-2098-1000005", oneFlaw, severalFlaws);
+    }
+
+    /** Issue #17: the CVE and GHSA IDs of an OSV record's {@code upstream}, in OSV's order. */
+    @Test
+    void upstreamIsStoredInOrderAndReadBack() {
+        String id = recordId();
+        String pkg = packageKey();
+        Observation observation = new Observation("osv", Observation.OBSERVED, id, List.of(), pkg,
+                Map.of("versions", List.of("1.0.0")), false, T1, SHA_A, null,
+                List.of("CVE-2098-1000009", "GHSA-2222-3333-4444", "CVE-2098-1000008"));
+
+        assertThat(ledger.insert(documentInput(20), 20, List.of(observation))).isOne();
+
+        assertThat(ledger.byPackage(pkg)).singleElement()
+                .satisfies(row -> assertThat(row.observation()).isEqualTo(observation));
+        assertThat(jdbc.sql("SELECT array_to_string(upstream, ',') FROM ledger_observations WHERE record_id = ?")
+                .param(id).query(String.class).single())
+                .isEqualTo("CVE-2098-1000009,GHSA-2222-3333-4444,CVE-2098-1000008");
+    }
+
+    /** A record read again after the parser keeps upstream is a new content, so it gets a row of its own. */
+    @Test
+    void theSameRecordWithUpstreamIsANewRowAndWithoutItIsNot() {
+        String id = recordId();
+        String pkg = packageKey();
+        Observation before = withPackage("osv", Observation.OBSERVED, id, List.of(), pkg, T1);
+        Observation after = new Observation("osv", Observation.OBSERVED, id, List.of(), pkg,
+                Map.of("versions", List.of("1.0.0")), false, T2, SHA_B, null, List.of("CVE-2098-1000010"));
+
+        assertThat(ledger.insert(documentInput(21), 21, List.of(before))).isOne();
+        assertThat(ledger.insert(documentInput(22), 22, List.of(withPackage("osv", Observation.OBSERVED, id,
+                List.of(), pkg, T2)))).isZero();
+        assertThat(ledger.insert(documentInput(23), 23, List.of(after))).isOne();
+
+        assertThat(ledger.byPackage(pkg)).extracting(row -> row.observation().upstream())
+                .containsExactly(List.of(), List.of("CVE-2098-1000010"));
     }
 
     private long documentInput(long systemSeq) {
@@ -296,6 +339,11 @@ class LedgerStoreTest extends DatabaseTest {
                                            String packageKey, Instant asOf) {
         return new Observation(source, grade, recordId, aliases, packageKey,
                 Map.of("versions", List.of("1.0.0")), false, asOf, SHA_A, null);
+    }
+
+    private static Observation withUpstream(String recordId, List<String> upstream) {
+        return new Observation("osv", Observation.OBSERVED, recordId, List.of(), null, null, false, T1, SHA_A, null,
+                upstream);
     }
 
     private static Observation withPackageAt(String recordId, String packageKey, Instant asOf) {

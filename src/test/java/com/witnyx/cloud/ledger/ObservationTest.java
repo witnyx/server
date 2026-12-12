@@ -321,6 +321,127 @@ class ObservationTest {
                 .doesNotContain(base.contentSha256());
     }
 
+    // --- upstream (issue #17) ---
+
+    /** A row without upstream IDs keeps the hash it had before the column existed, so it is not stored again. */
+    @Test
+    void theContentHashCoversUpstreamOnlyWhenItIsNotEmpty() {
+        Observation without = distribution(List.of());
+        Observation with = distribution(List.of("CVE-2023-4911"));
+
+        assertThat(without).isEqualTo(new Observation("osv", "observed", "DEBIAN-CVE-2023-4911", List.of(),
+                "deb:glibc", null, false, AS_OF, SHA, null));
+        assertThat(without.contentSha256()).isEqualTo(sha256(
+                "{\"affected\":null,\"aliases\":[\"DEBIAN-CVE-2023-4911\"],\"exploited\":false,"
+                        + "\"packageKey\":\"deb:glibc\"}"));
+        assertThat(with.contentSha256()).isEqualTo(sha256(
+                "{\"affected\":null,\"aliases\":[\"DEBIAN-CVE-2023-4911\"],\"exploited\":false,"
+                        + "\"packageKey\":\"deb:glibc\",\"upstream\":[\"CVE-2023-4911\"]}"));
+        assertThat(distribution(List.of("CVE-2023-4911", "CVE-2023-4806")).contentSha256())
+                .as("the order is OSV's, and it is content")
+                .isNotEqualTo(distribution(List.of("CVE-2023-4806", "CVE-2023-4911")).contentSha256());
+    }
+
+    @Test
+    void upstreamKeepsItsOrderAndIsACopy() {
+        List<String> upstream = new ArrayList<>(List.of("GHSA-2222-3333-4444", "CVE-2023-4911"));
+
+        Observation observation = distribution(upstream);
+        upstream.clear();
+
+        assertThat(observation.upstream()).containsExactly("GHSA-2222-3333-4444", "CVE-2023-4911");
+        assertThatThrownBy(() -> observation.upstream().add("CVE-2023-4806"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    /** Only what the core keeps (CVE and GHSA IDs, each once) that are also identifiers, as the parser leaves them. */
+    @Test
+    void upstreamRefusesWhatTheCoreDropsATwiceAndANonIdentifier() {
+        List<List<String>> refused = List.of(
+                List.of("DEBIAN-CVE-2023-4911"),
+                List.of("CVE-2023-4911", "CVE-2023-4911"),
+                List.of("cve-2023-4911"),
+                List.of("CVE-2023-" + "4".repeat(130)),
+                Arrays.asList("CVE-2023-4911", null));
+
+        for (List<String> upstream : refused) {
+            assertThatThrownBy(() -> distribution(upstream)).as(String.valueOf(upstream))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("upstream must hold CVE and GHSA IDs that match [A-Za-z][A-Za-z0-9._:-]{1,127}, "
+                            + "each once");
+        }
+        assertThatThrownBy(() -> new Observation("osv", "observed", "DEBIAN-CVE-2023-4911", List.of(), null, null,
+                false, AS_OF, SHA, null, null)).isInstanceOf(NullPointerException.class);
+    }
+
+    /** Only OSV records have an upstream; the other sources' rows never do. */
+    @ParameterizedTest
+    @ValueSource(strings = {"cisa-kev", "enisa-kev", "euvd", "nvd"})
+    void upstreamIsKeptForOsvAndGitHubRowsOnly(String source) {
+        assertThatThrownBy(() -> new Observation(source, "observed", "CVE-2023-4911", List.of(), null, null, true,
+                AS_OF, SHA, null, List.of("CVE-2023-4911")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("upstream must be empty for a source other than osv and ghsa");
+        assertThat(new Observation("ghsa", "observed", "GHSA-2222-3333-4444", List.of(), null, null, false, AS_OF,
+                SHA, null, List.of("CVE-2023-4911")).upstream()).containsExactly("CVE-2023-4911");
+    }
+
+    /** {@code upstreamOf} is what the parser keeps of an OSV record's {@code upstream}. */
+    @Test
+    void upstreamOfKeepsTheCveAndGhsaIdentifiersInOrderOnceEach() {
+        assertThat(Observation.upstreamOf(Arrays.asList("GHSA-2222-3333-4444", "CVE-2023-4911",
+                "DEBIAN-CVE-2023-4911", "CVE-2023-4911", null, "cve-2023-4806", "CVE-2023-" + "4".repeat(130),
+                "CVE-2023-4806"))).containsExactly("GHSA-2222-3333-4444", "CVE-2023-4911", "CVE-2023-4806");
+        assertThat(Observation.upstreamOf(List.of())).isEmpty();
+    }
+
+    /** One flaw: one CVE at most and one GHSA at most. Its IDs are the record's identifiers. */
+    @Test
+    void theUpstreamIdsOfOneFlawAreIdentifiers() {
+        Observation debian = distribution(List.of("CVE-2023-4911"));
+        Observation chainguard = new Observation("osv", "observed", "CGA-2222-3333-4444", List.of(), null, null,
+                false, AS_OF, SHA, null, List.of("CVE-2023-4911", "GHSA-2222-3333-4444"));
+
+        assertThat(debian.identifiers()).containsExactly("CVE-2023-4911", "DEBIAN-CVE-2023-4911");
+        assertThat(debian.exploitedLookups()).isEmpty();
+        assertThat(chainguard.identifiers())
+                .containsExactly("CGA-2222-3333-4444", "CVE-2023-4911", "GHSA-2222-3333-4444");
+        assertThat(chainguard.exploitedLookups()).isEmpty();
+        assertThat(debian.aliases()).as("the aliases stay what the record said")
+                .containsExactly("DEBIAN-CVE-2023-4911");
+    }
+
+    /** Several flaws: the advisory's CVEs are only looked up on the exploited lists. */
+    @Test
+    void theCvesOfAnAdvisoryForSeveralFlawsAreExploitedLookupsOnly() {
+        Observation rhsa = new Observation("osv", "observed", "RHSA-2023:5453", List.of(), null, null, false, AS_OF,
+                SHA, null, List.of("CVE-2023-4911", "CVE-2023-4527", "CVE-2023-4806", "CVE-2023-4813"));
+        Observation twoAdvisories = new Observation("osv", "observed", "OSV-2099-1", List.of("CVE-2099-0001"), null,
+                null, false, AS_OF, SHA, null, List.of("CVE-2099-0001", "GHSA-2222-3333-4444", "GHSA-5555-6666-7777"));
+
+        assertThat(rhsa.identifiers()).containsExactly("RHSA-2023:5453");
+        assertThat(rhsa.exploitedLookups())
+                .containsExactly("CVE-2023-4527", "CVE-2023-4806", "CVE-2023-4813", "CVE-2023-4911");
+        // two GitHub advisories are two flaws; a CVE already among the aliases is an identifier, not a lookup
+        assertThat(twoAdvisories.identifiers()).containsExactly("CVE-2099-0001", "OSV-2099-1");
+        assertThat(twoAdvisories.exploitedLookups()).isEmpty();
+        assertThat(observation("cisa-kev", "observed", "CVE-2023-4911", List.of()).identifiers())
+                .containsExactly("CVE-2023-4911");
+    }
+
+    @Test
+    void identifiersCanBeWorkedOutFromAStoredRowsColumns() {
+        assertThat(Observation.identifiers("DSA-5514-1", List.of("DSA-5514-1"), List.of("CVE-2023-4911")))
+                .containsExactly("CVE-2023-4911", "DSA-5514-1");
+        assertThat(Observation.identifiers("RHSA-2023:5453", List.of("RHSA-2023:5453"),
+                List.of("CVE-2023-4911", "CVE-2023-4806"))).containsExactly("RHSA-2023:5453");
+    }
+
+    private static Observation distribution(List<String> upstream) {
+        return new Observation("osv", "observed", "DEBIAN-CVE-2023-4911", List.of(), "deb:glibc", null, false, AS_OF,
+                SHA, null, upstream);
+    }
+
     private static Observation observation(String source, String grade, String recordId, List<String> aliases) {
         return new Observation(source, grade, recordId, aliases, null, null, false, AS_OF, SHA, null);
     }

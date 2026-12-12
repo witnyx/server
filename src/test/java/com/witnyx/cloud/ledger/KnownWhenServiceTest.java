@@ -90,6 +90,40 @@ class KnownWhenServiceTest extends DatabaseTest {
         assertThat(vulnerability.exploited()).isEqualTo(enisa);
     }
 
+    /**
+     * Issue #17, through the tables: a distribution record whose {@code upstream} names one flaw is shown with its
+     * CVE, and CISA and NVD join through it; an advisory for several flaws is marked exploited by CISA's listing of
+     * one of its CVEs, which is not listed, and NVD's record of that CVE does not join it.
+     */
+    @Test
+    void upstreamIdsAreReadFromTheTables() {
+        String name = "known-when-test-" + UUID.randomUUID();
+        String oneFlaw = recordId();
+        String severalFlaws = recordId();
+        String cve = cve();
+        String other = cve();
+        String advisoryCve = cve();
+        insert(51, new Observation("osv", OBSERVED, oneFlaw, List.of(), "npm:" + name, BEFORE_2, false, T1, SHA_A,
+                        null, List.of(cve)),
+                new Observation("osv", OBSERVED, severalFlaws, List.of(), "npm:" + name, BEFORE_2, false, T2, SHA_A,
+                        null, List.of(other, advisoryCve)));
+        insert(52, new Observation("cisa-kev", OBSERVED, cve, List.of(), null, null, true, T3, SHA_B, null),
+                new Observation("cisa-kev", OBSERVED, advisoryCve, List.of(), null, null, true, T3, SHA_B, null),
+                new Observation("nvd", RECONSTRUCTED, cve, List.of(), null, null, false, T1, SHA_B, null),
+                new Observation("nvd", RECONSTRUCTED, advisoryCve, List.of(), null, null, false, T1, SHA_B, null));
+
+        KnownWhen answer = service.knownWhen(Purl.parse("pkg:npm/" + name + "@1.0.0"), PurlQualifiers.NONE);
+
+        Sighting kev = new Sighting("cisa-kev", cve, OBSERVED, T3, SHA_B, null, 52);
+        assertThat(answer.vulnerabilities()).containsExactly(
+                new Vulnerability(List.of(cve, oneFlaw), List.of(kev,
+                        new Sighting("osv", oneFlaw, OBSERVED, T1, SHA_A, null, 51),
+                        new Sighting("nvd", cve, RECONSTRUCTED, T1, SHA_B, null, 52)), kev),
+                new Vulnerability(List.of(severalFlaws),
+                        List.of(new Sighting("osv", severalFlaws, OBSERVED, T2, SHA_A, null, 51)),
+                        new Sighting("cisa-kev", advisoryCve, OBSERVED, T3, SHA_B, null, 52)));
+    }
+
     @Test
     void aPackageTheLedgerHasNoRowsForListsNothing() {
         String purl = "pkg:npm/known-when-test-" + UUID.randomUUID() + "@1.0.0";

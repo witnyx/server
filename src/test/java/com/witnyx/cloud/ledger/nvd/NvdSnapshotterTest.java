@@ -196,7 +196,7 @@ class NvdSnapshotterTest extends DatabaseTest {
         assertThat(feeds.requests("/rest/json/cves/2.0")).hasSize(2);
 
         builder.buildPending();
-        assertThat(ledger.aliasesOf(List.of(cve), "nvd")).containsExactly(cve);
+        assertThat(ledger.identifiersOf(List.of(cve), "nvd")).containsExactly(cve);
         clock.advance(Duration.ofDays(1));
         long headBefore = headSeq();
 
@@ -419,7 +419,7 @@ class NvdSnapshotterTest extends DatabaseTest {
      */
     @Test
     void theBuilderGivesTheEuvdAndNvdObservationsOfLog4Shell() {
-        assertThat(ledger.aliasesOf(List.of(LOG4SHELL), "nvd"))
+        assertThat(ledger.identifiersOf(List.of(LOG4SHELL), "nvd"))
                 .as("no other test records an nvd observation of CVE-2021-44228")
                 .isEmpty();
         feeds.listInOsv(JFH8, modified());

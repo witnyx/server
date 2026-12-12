@@ -413,6 +413,33 @@ class RadarTest extends DatabaseTest {
         assertThat(tenant.onlyFinding()).isEqualTo(finding);
     }
 
+    /**
+     * Issue #17: before the parser kept {@code upstream}, Debian's record and its advisory opened two findings.
+     * Read again with it, they are one vulnerability that overlaps both, and CISA's listing marks both exploited.
+     * Neither is merged or closed: findings are evidence.
+     */
+    @Test
+    void aVulnerabilityThatOverlapsTwoOpenFindingsMarksBoth() {
+        String name = name();
+        String cve = cve();
+        String debian = "DEBIAN-" + cve;
+        String advisory = "DSA-" + UUID.randomUUID();
+        insert(89, osv(debian, name), osv(advisory, name));
+        Tenant tenant = new Tenant();
+        tenant.deploy(sbom(purl(name, VERSION)), null);
+        assertThat(radar.matchTenant(tenant.id)).isEqualTo(new RadarResult(1, 1, 0, 2, 0, 0));
+        insert(90, withUpstream(osv(debian, name), cve), withUpstream(osv(advisory, name), cve),
+                new Observation("cisa-kev", OBSERVED, cve, List.of(), null, null, true, T3, SHA_B, null));
+
+        assertThat(radar.matchTenant(tenant.id)).isEqualTo(new RadarResult(1, 1, 0, 0, 0, 2));
+
+        assertThat(findings.open(tenant.id))
+                .extracting(Finding::ids, Finding::exploitedAsOf, Finding::exploitedSource)
+                .containsExactlyInAnyOrder(
+                        tuple(List.of(debian), T3, "cisa-kev"),
+                        tuple(List.of(advisory), T3, "cisa-kev"));
+    }
+
     // --- not affected (ruling 7) ---
 
     @Test
@@ -645,6 +672,13 @@ class RadarTest extends DatabaseTest {
     private static Observation osv(String record, String name, String... aliases) {
         return new Observation("osv", OBSERVED, record, List.of(aliases), "npm:" + name, BEFORE_2, false, T1, SHA_A,
                 null);
+    }
+
+    /** The same observation read again with the CVE and GHSA IDs of its record's {@code upstream}. */
+    private static Observation withUpstream(Observation observation, String... upstream) {
+        return new Observation(observation.source(), observation.grade(), observation.recordId(),
+                observation.aliases(), observation.packageKey(), observation.affected(), observation.exploited(),
+                observation.asOf(), observation.artefactSha256(), observation.historyRef(), List.of(upstream));
     }
 
     /** An AlmaLinux package URL in epoch 1, written as syft writes it. */
