@@ -171,7 +171,10 @@ class PublicTreeTest {
         assertThat(contributing).doesNotContainPattern("\\d ?(day|hour)");
     }
 
-    /** Dependabot watches every kind of file that names a version, weekly, with the web app's 14-day cooldown. */
+    /**
+     * Dependabot watches every kind of file that names a version, weekly, with the web app's 14-day cooldown, and
+     * leaves PostgreSQL's major versions to the owner: one needs every server's data upgraded.
+     */
     @Test
     void dependabotWatchesEveryEcosystem() throws IOException {
         PropertySource<?> config = new YamlPropertySourceLoader()
@@ -191,6 +194,10 @@ class PublicTreeTest {
         }
         assertThat(config.getProperty("updates[4].cooldown.default-days")).isEqualTo(14);
         assertThat(config.getProperty("updates[5].package-ecosystem")).as("no other ecosystem").isNull();
+        assertThat(config.getProperty("updates[3].ignore[0].dependency-name")).isEqualTo("postgres");
+        assertThat(config.getProperty("updates[3].ignore[0].update-types[0]")).isEqualTo("version-update:semver-major");
+        assertThat(config.getProperty("updates[3].ignore[0].update-types[1]")).as("only the major versions").isNull();
+        assertThat(config.getProperty("updates[3].ignore[1].dependency-name")).as("nothing else ignored").isNull();
     }
 
     /** The one issue form asks for the version and the log lines, and blank issues are off. */
