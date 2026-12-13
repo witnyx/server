@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The self-host guide, {@code docs/self-host.md}, and the README (plan M9d, Task 7): the guide explains exactly the
  * settings Compose requires and every one {@code deploy/env.example} has, quotes only log lines the code writes,
- * backs up every table the migrations create, says what 0.1.0 lacks and which addresses an upload takes, and gives
+ * backs up every table the migrations create, says what 0.2.0 lacks and which addresses an upload takes, and gives
  * the trust-store lines that were tried, and settings snippets that make a file the app reads; no public file makes
  * a claim or names the hosted service's host.
  */
@@ -105,8 +105,8 @@ class SelfHostGuideTest {
     }
 
     @Test
-    void theGuideSaysWhat010Lacks() throws IOException {
-        assertThat(section(read(GUIDE), "## Known limits in 0.1.0", "## ")).contains("tenant deletion")
+    void theGuideSaysWhat020Lacks() throws IOException {
+        assertThat(section(read(GUIDE), "## Known limits in 0.2.0", "## ")).contains("tenant deletion")
                 .contains("per-address limits").contains("one app instance")
                 .contains("stays until the database is dropped").contains("your own limits in front");
     }
@@ -288,23 +288,32 @@ class SelfHostGuideTest {
 
     /**
      * Every link to a heading of the guide finds it, under GitHub's anchor for the heading: the guide's own links,
-     * and those of every tracked Markdown file, such as the release notes' link to "Known limits in 0.1.0".
+     * and those of every tracked Markdown file, such as the release notes' link to "Known limits in 0.2.0". A link
+     * into the guide of another release's tag, such as 0.1.0's notes' link to its own "Known limits in 0.1.0", points
+     * at the guide that tag holds, not at this one, and is left out.
      */
     @Test
     void everyLinkIntoTheGuideFindsItsHeading() throws IOException, InterruptedException {
         String guide = read(GUIDE);
         Set<String> anchors = anchors(guide);
-        assertThat(anchors).contains("known-limits-in-010");
+        assertThat(anchors).contains("known-limits-in-020");
         assertThat(anchors).as("a comment in a code block is no heading")
                 .noneMatch(anchor -> anchor.startsWith("off-this-server"));
 
         List<String> links = new ArrayList<>();
+        List<String> otherReleases = new ArrayList<>();
         Pattern.compile("\\]\\(#([^)\\s]+)\\)").matcher(guide).results().forEach(result -> links.add(result.group(1)));
         for (String file : trackedMarkdown()) {
-            Pattern.compile("self-host\\.md#([^)\\s]+)").matcher(read(file)).results()
-                    .forEach(result -> links.add(file + " -> " + result.group(1)));
+            Pattern.compile("(?:/blob/([^/)\\s]+)/docs/)?self-host\\.md#([^)\\s]+)").matcher(read(file)).results()
+                    .forEach(result -> {
+                        String tag = result.group(1);
+                        boolean otherRelease = tag != null && tag.matches("v[0-9]+\\.[0-9]+\\.[0-9]+")
+                                && !tag.equals("v0.2.0");
+                        (otherRelease ? otherReleases : links).add(file + " -> " + result.group(2));
+                    });
         }
-        assertThat(links).anyMatch(link -> link.startsWith("docs/releases/0.1.0.md -> "));
+        assertThat(otherReleases).contains("docs/releases/0.1.0.md -> known-limits-in-010");
+        assertThat(links).anyMatch(link -> link.startsWith("docs/releases/0.2.0.md -> "));
         assertThat(links).allSatisfy(link -> assertThat(anchors).contains(link.replaceFirst("^.* -> ", "")));
     }
 

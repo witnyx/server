@@ -88,7 +88,7 @@ witnyx:
   #     client-id: witnyx-web
   #     # No client-secret here: it comes only from WITNYX_OIDC_CLIENT_SECRET in deploy/.env.
   #   # Dossier exports from the web app stay off until how a dossier is bound to its origin is decided; never set
-  #   # this to true before then. dossier-export works from the command line (docs/self-host.md#known-limits-in-010).
+  #   # this to true before then. dossier-export works from the command line (docs/self-host.md#known-limits-in-020).
   #   exports-enabled: false
   #   # A website with your service's legal pages, if you publish them: scheme and host, no path. The web app's
   #   # footer links to /legal/privacy, /legal/processing-agreement and /legal/sub-processors, which redirect to its
@@ -101,7 +101,7 @@ witnyx:
   #   # operator-contact: owner@example.invalid
 
 # The email to you about each self-service sign-up, which this release leaves off
-# (docs/self-host.md#known-limits-in-010): leave it out. It goes out only while alerts are on.
+# (docs/self-host.md#known-limits-in-020): leave it out. It goes out only while alerts are on.
   # signup:
   #   # One address of at most 254 characters, no default. Left out, no notice is sent and nothing is logged.
   #   # notify-to: owner@example.invalid
