@@ -47,6 +47,11 @@ import java.util.TreeSet;
  *                       there, not in {@code aliases}. Empty for every source but {@code osv} and {@code ghsa}. It
  *                       keeps what OSV said: which of them are identifiers is decided when the row is read
  *                       ({@link #identifiers()}, {@link #exploitedLookups()})
+ * @param ecosystem      the OSV entry's {@code package.ecosystem} as OSV wrote it, such as {@code AlmaLinux:8},
+ *                       {@code Red Hat:enterprise_linux:8::baseos} or {@code Maven}, or null (issue #16). It says
+ *                       which distribution and release an entry is for, so known-when can leave out the entries for
+ *                       others. 1 to 200 characters, as {@link #ecosystemOf} keeps it; null for every source but
+ *                       {@code osv} and {@code ghsa}, and for rows stored before the column
  */
 public record Observation(
         String source,
@@ -59,7 +64,8 @@ public record Observation(
         Instant asOf,
         String artefactSha256,
         String historyRef,
-        List<String> upstream) {
+        List<String> upstream,
+        String ecosystem) {
 
     public static final String OBSERVED = "observed";
     public static final String RECONSTRUCTED = "reconstructed";
@@ -68,8 +74,9 @@ public record Observation(
     public static final Set<String> SOURCES = Set.of("cisa-kev", "enisa-kev", "osv", "ghsa", "euvd", "nvd");
 
     private static final int MAX_HISTORY_REF = 300;
-    /** The sources whose rows can have upstream IDs: those read from OSV records. */
-    private static final Set<String> UPSTREAM_SOURCES = Set.of("osv", "ghsa");
+    private static final int MAX_ECOSYSTEM = 200;
+    /** The sources whose rows can have upstream IDs and an ecosystem: those read from OSV records. */
+    private static final Set<String> OSV_SOURCES = Set.of("osv", "ghsa");
 
     public Observation {
         if (source == null || !SOURCES.contains(source)) {
@@ -112,18 +119,43 @@ public record Observation(
             throw new IllegalArgumentException("upstream must hold CVE and GHSA IDs that match "
                     + "[A-Za-z][A-Za-z0-9._:-]{1,127}, each once");
         }
-        if (!upstream.isEmpty() && !UPSTREAM_SOURCES.contains(source)) {
+        if (!upstream.isEmpty() && !OSV_SOURCES.contains(source)) {
             throw new IllegalArgumentException("upstream must be empty for a source other than osv and ghsa");
         }
         upstream = List.copyOf(upstream);
+        if (ecosystem != null && !ecosystem.equals(ecosystemOf(ecosystem))) {
+            throw new IllegalArgumentException(
+                    "ecosystem must be null or 1 to 200 characters without NUL or lone surrogates");
+        }
+        if (ecosystem != null && !OSV_SOURCES.contains(source)) {
+            throw new IllegalArgumentException("ecosystem must be null for a source other than osv and ghsa");
+        }
     }
 
-    /** A row without upstream IDs: every source but OSV's, and an OSV record that names none. */
+    /** A row without an ecosystem: every source but OSV's, and a row stored before the column. */
+    public Observation(String source, String grade, String recordId, List<String> aliases, String packageKey,
+                       Map<String, Object> affected, boolean exploited, Instant asOf, String artefactSha256,
+                       String historyRef, List<String> upstream) {
+        this(source, grade, recordId, aliases, packageKey, affected, exploited, asOf, artefactSha256, historyRef,
+                upstream, null);
+    }
+
+    /** A row without upstream IDs or an ecosystem: every source but OSV's. */
     public Observation(String source, String grade, String recordId, List<String> aliases, String packageKey,
                        Map<String, Object> affected, boolean exploited, Instant asOf, String artefactSha256,
                        String historyRef) {
         this(source, grade, recordId, aliases, packageKey, affected, exploited, asOf, artefactSha256, historyRef,
-                List.of());
+                List.of(), null);
+    }
+
+    /**
+     * What a row keeps of an OSV entry's {@code package.ecosystem}: the text itself when it is 1 to 200 characters
+     * without NUL or a lone surrogate, which PostgreSQL cannot store, otherwise null. The OSV ecosystems seen so far
+     * are under 40 characters.
+     */
+    public static String ecosystemOf(String ecosystem) {
+        return ecosystem != null && !ecosystem.isEmpty() && ecosystem.length() <= MAX_ECOSYSTEM
+                && PackageKey.storable(ecosystem) ? ecosystem : null;
     }
 
     /**
@@ -179,9 +211,10 @@ public record Observation(
 
     /**
      * The SHA-256 of the canonical JSON of {@code {aliases, packageKey, affected, exploited}}, with
-     * {@code upstream} too when it is not empty: what was said, not who said it, when or where. With source, grade,
-     * record ID and package key, it is the dedupe key (ruling 25). A row without upstream IDs keeps the hash it had
-     * before the column existed, so it is not stored again.
+     * {@code upstream} too when it is not empty and {@code ecosystem} when it is not null: what was said, not who
+     * said it, when or where. With source, grade, record ID and package key, it is the dedupe key (ruling 25). A row
+     * without either keeps the hash it had before the two columns existed, so it is not stored again. Two entries of
+     * one record that differ only in their ecosystem are two rows (issue #16).
      */
     public String contentSha256() {
         Map<String, Object> content = new LinkedHashMap<>();
@@ -191,6 +224,9 @@ public record Observation(
         content.put("exploited", exploited);
         if (!upstream.isEmpty()) {
             content.put("upstream", upstream);
+        }
+        if (ecosystem != null) {
+            content.put("ecosystem", ecosystem);
         }
         return Sha256.hex(CanonicalJson.canonicalBytes(content));
     }

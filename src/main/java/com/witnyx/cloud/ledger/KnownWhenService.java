@@ -2,6 +2,7 @@ package com.witnyx.cloud.ledger;
 
 import com.witnyx.cloud.ledger.KnownWhen.Sighting;
 import com.witnyx.cloud.ledger.KnownWhen.Vulnerability;
+import com.witnyx.core.feeds.osv.DistroRelease;
 import com.witnyx.core.sbom.Purl;
 import com.witnyx.core.sbom.PurlQualifiers;
 import org.springframework.stereotype.Service;
@@ -13,7 +14,9 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,6 +36,15 @@ import java.util.function.Function;
  *       longer does. A purl with no package key has no vulnerabilities. The version is the one rpm or dpkg compares
  *       ({@link PurlQualifiers#fullVersion}): an {@code epoch} qualifier goes in front of an rpm or deb version
  *       that has none of its own, as OSV writes it in the ranges (issue #10).</li>
+ *   <li><b>Which entries.</b> For rpm, deb and apk packages the package key leaves out the distribution, so the
+ *       records of every release of every distribution of a package meet under one key. When witnyx-core knows the
+ *       package's distribution ({@link DistroRelease#of}: from its {@code distro} qualifier, else its namespace),
+ *       the ranged rows are read by the core's rule on each row's ecosystem before any range is compared
+ *       (issue #16). A row for another distribution, or for other releases of the package's own, is left out. Of the
+ *       rows of one record (its source and record ID), those for the release itself are read when there are any,
+ *       else its variants (Ubuntu Pro, a Red Hat channel of the release), else the rest ({@link DistroRelease#read}).
+ *       The rows are taken by record, not by stored document: a later version of a record stores only the entries
+ *       that changed. A row without an ecosystem, stored before the column, is read as before.</li>
  *   <li><b>One vulnerability, several records.</b> Those observations whose identifiers overlap are one
  *       vulnerability, and so are observations linked through others: when A shares an identifier with C, and C
  *       with B, then A, B and C are one. The identifiers are {@link Observation#identifiers()}: the record ID, the
@@ -138,10 +150,10 @@ public class KnownWhenService {
             return new KnownWhen(purl.canonical(), List.of());
         }
         List<Group> groups = new ArrayList<>();
-        for (StoredObservation row : packageObservations) {
+        Optional<DistroRelease> release = DistroRelease.of(purl, qualifiers);
+        for (StoredObservation row : entries(packageObservations, packageKey.get(), release)) {
             Observation observation = row.observation();
-            if (RANGED.contains(observation.source()) && packageKey.get().equals(observation.packageKey())
-                    && AffectedMatcher.affects(observation.affected(), version, observation.packageKey())) {
+            if (AffectedMatcher.affects(observation.affected(), version, observation.packageKey())) {
                 group(groups, row);
             }
         }
@@ -174,6 +186,35 @@ public class KnownWhenService {
         }
         vulnerabilities.sort(VULNERABILITY_ORDER);
         return new KnownWhen(purl.canonical(), vulnerabilities);
+    }
+
+    /**
+     * The ranged rows about the package key that the distribution rule reads for the package, in the order given:
+     * every one when the distribution is not known, otherwise the rows without an ecosystem and those that
+     * {@link DistroRelease#read} keeps of each record's rows.
+     */
+    private static List<StoredObservation> entries(List<StoredObservation> rows, String packageKey,
+                                                   Optional<DistroRelease> release) {
+        List<StoredObservation> ranged = rows.stream()
+                .filter(row -> RANGED.contains(row.observation().source())
+                        && packageKey.equals(row.observation().packageKey()))
+                .toList();
+        if (release.isEmpty()) {
+            return ranged;
+        }
+        Map<List<String>, List<StoredObservation>> byRecord = new LinkedHashMap<>();
+        for (StoredObservation row : ranged) {
+            if (row.observation().ecosystem() != null) {
+                byRecord.computeIfAbsent(List.of(row.observation().source(), row.observation().recordId()),
+                        record -> new ArrayList<>()).add(row);
+            }
+        }
+        // by identity: the core keeps the rows it is given, and a row's affected ranges can be long to hash
+        Set<StoredObservation> read = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (List<StoredObservation> record : byRecord.values()) {
+            read.addAll(release.get().read(record, row -> row.observation().ecosystem()));
+        }
+        return ranged.stream().filter(row -> row.observation().ecosystem() == null || read.contains(row)).toList();
     }
 
     private static void requireVersion(Purl purl) {

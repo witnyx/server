@@ -437,6 +437,70 @@ class ObservationTest {
                 List.of("CVE-2023-4911", "CVE-2023-4806"))).containsExactly("RHSA-2023:5453");
     }
 
+    // --- ecosystem (issue #16) ---
+
+    /**
+     * A row without an ecosystem keeps the hash it had before the column existed, so it is not stored again. Two
+     * entries of one record can differ only in their ecosystem (Red Hat's {@code rhel_e4s} and {@code rhel_tus}
+     * streams fix in the same version), so the hash covers it: each is its own row.
+     */
+    @Test
+    void theContentHashCoversTheEcosystemOnlyWhenThereIsOne() {
+        Observation without = inEcosystem(null);
+        Observation with = inEcosystem("Debian:12");
+
+        assertThat(distribution(List.of()).ecosystem()).isNull();
+        assertThat(without).isEqualTo(distribution(List.of()));
+        assertThat(without.contentSha256()).isEqualTo(sha256(
+                "{\"affected\":null,\"aliases\":[\"DEBIAN-CVE-2023-4911\"],\"exploited\":false,"
+                        + "\"packageKey\":\"deb:glibc\"}"));
+        assertThat(with.contentSha256()).isEqualTo(sha256(
+                "{\"affected\":null,\"aliases\":[\"DEBIAN-CVE-2023-4911\"],\"ecosystem\":\"Debian:12\","
+                        + "\"exploited\":false,\"packageKey\":\"deb:glibc\"}"));
+        assertThat(inEcosystem("Debian:13").contentSha256()).isNotEqualTo(with.contentSha256());
+    }
+
+    /** As OSV wrote it, 1 to 200 characters of text PostgreSQL can store; the parser leaves out anything else. */
+    @Test
+    void theEcosystemIsStorableTextOfAtMost200Characters() {
+        assertThat(inEcosystem("Red Hat:enterprise_linux:8::baseos").ecosystem())
+                .isEqualTo("Red Hat:enterprise_linux:8::baseos");
+        assertThat(inEcosystem("e".repeat(200)).ecosystem()).hasSize(200);
+        for (String refused : List.of("", "e".repeat(201), "Debian:" + NUL, "Debian:" + LONE_SURROGATE)) {
+            assertThatThrownBy(() -> inEcosystem(refused)).as(refused.length() + " characters")
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("ecosystem must be null or 1 to 200 characters without NUL or lone surrogates");
+        }
+    }
+
+    /** Only OSV records have an ecosystem; the other sources' rows never do. */
+    @ParameterizedTest
+    @ValueSource(strings = {"cisa-kev", "enisa-kev", "euvd", "nvd"})
+    void theEcosystemIsKeptForOsvAndGitHubRowsOnly(String source) {
+        assertThatThrownBy(() -> new Observation(source, "observed", "CVE-2023-4911", List.of(), null, null, true,
+                AS_OF, SHA, null, List.of(), "Debian:12"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("ecosystem must be null for a source other than osv and ghsa");
+        assertThat(new Observation("ghsa", "observed", "GHSA-2222-3333-4444", List.of(), "npm:lodash", null, false,
+                AS_OF, SHA, null, List.of(), "npm").ecosystem()).isEqualTo("npm");
+    }
+
+    /** {@code ecosystemOf} is what the parser keeps of an entry's {@code package.ecosystem}. */
+    @Test
+    void ecosystemOfKeepsStorableTextOfAtMost200Characters() {
+        assertThat(Observation.ecosystemOf("Ubuntu:Pro:FIPS-updates:22.04:LTS"))
+                .isEqualTo("Ubuntu:Pro:FIPS-updates:22.04:LTS");
+        assertThat(Observation.ecosystemOf("e".repeat(200))).hasSize(200);
+        for (String dropped : Arrays.asList(null, "", "e".repeat(201), "Debian:" + NUL, "Debian:" + LONE_SURROGATE)) {
+            assertThat(Observation.ecosystemOf(dropped)).as(String.valueOf(dropped)).isNull();
+        }
+    }
+
+    private static Observation inEcosystem(String ecosystem) {
+        return new Observation("osv", "observed", "DEBIAN-CVE-2023-4911", List.of(), "deb:glibc", null, false, AS_OF,
+                SHA, null, List.of(), ecosystem);
+    }
+
     private static Observation distribution(List<String> upstream) {
         return new Observation("osv", "observed", "DEBIAN-CVE-2023-4911", List.of(), "deb:glibc", null, false, AS_OF,
                 SHA, null, upstream);

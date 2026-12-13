@@ -29,13 +29,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
  * The daily OSV snapshot (spec section 6.3, rulings 17 and 18): what OSV's own server says about each exact version
  * in production, stored as one batch run of source {@code osv} on the system chain.
  * <ol>
- *   <li>The distinct versioned package URLs of every service's current production deploy (ruling 19) are asked of
+ *   <li>The distinct versioned package URLs of every service's current production deploy (ruling 19), without
+ *       their {@code distro} qualifier ({@link #withoutDistro}), are asked of
  *       {@code POST <base>/v1/querybatch}, {@code batch-size} per request, as
  *       {@code {"queries":[{"package":{"purl":...}}, ...]}}. A result with a {@code next_page_token} is asked again,
  *       with {@code page_token}, in the next round, up to {@code max-pages} rounds in all. The request bodies are
@@ -126,7 +128,7 @@ public class OsvSnapshotter implements LedgerSnapshotter {
             LOG.info("ledger: osv disabled by configuration; nothing fetched");
             return;
         }
-        List<String> purls = production.purls(ledger.productionEnvironments());
+        List<String> purls = withoutDistro(production.purls(ledger.productionEnvironments()));
         if (purls.isEmpty()) {
             LOG.info("ledger: osv has no package URL in production; nothing fetched");
             return;
@@ -157,6 +159,25 @@ public class OsvSnapshotter implements LedgerSnapshotter {
             LOG.warn("ledger: osv reached max-records ({}); records left for the next run: {}",
                     osv.maxRecords(), counts.overCap);
         }
+    }
+
+    /**
+     * The package URLs to ask OSV about: the stored ones without their {@code distro} qualifier, each once, in
+     * order. OSV answers a package URL with a {@code distro} with no records at all; the records it lists without
+     * one carry an entry per distribution release, and known-when reads only the package's own (issue #16). The
+     * epoch stays: OSV reads it in the version. Intake writes {@code distro} first when it keeps it, and a canonical
+     * package URL has no other {@code ?}.
+     */
+    static List<String> withoutDistro(List<String> purls) {
+        TreeSet<String> asked = new TreeSet<>();
+        for (String purl : purls) {
+            int distro = purl.indexOf("?distro=");
+            int next = distro < 0 ? -1 : purl.indexOf('&', distro);
+            asked.add(distro < 0 ? purl
+                    : next < 0 ? purl.substring(0, distro)
+                    : purl.substring(0, distro) + "?" + purl.substring(next + 1));
+        }
+        return List.copyOf(asked);
     }
 
     /** The batch queries, round by round; returns every vulnerability listed, once, in answer order. */

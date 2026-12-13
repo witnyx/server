@@ -13,9 +13,12 @@ import com.witnyx.core.sbom.SbomLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.StringJoiner;
 import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 
@@ -134,20 +137,50 @@ public final class SbomIntake {
 
     /**
      * The package URL to keep, or null; see {@link #storable(String)}. It is the canonical form, which leaves out
-     * the qualifiers, with {@code ?epoch=N} after it when the epoch changes the version that rpm or dpkg compares
-     * ({@link PurlQualifiers#fullVersion}): an rpm or deb version without an epoch of its own, and an epoch other
-     * than 0. Syft writes an RPM's epoch only as that qualifier, and OSV's ranges carry it in their versions, so
-     * known-when needs it (issue #10). No other qualifier is kept.
+     * the qualifiers, with two of them after it, in key order as the purl spec's canonical form sorts them:
+     * <ul>
+     *   <li>{@code distro}, percent-encoded as the core encodes a package URL. It names the distribution release a
+     *       Linux package was built for ({@code debian-12}, {@code rhel-8.7}), so known-when reads only the OSV
+     *       entries for it (issue #16). When it would make the package URL too long to keep, it is left out and
+     *       the package URL kept without it.</li>
+     *   <li>{@code epoch}, when it changes the version that rpm or dpkg compares ({@link PurlQualifiers#fullVersion}):
+     *       an rpm or deb version without an epoch of its own, and an epoch other than 0. Syft writes an RPM's epoch
+     *       only as that qualifier, and OSV's ranges carry it in their versions, so known-when needs it (issue #10).
+     *       It is part of the version: a package URL too long to keep with it is not kept.</li>
+     * </ul>
+     * No other qualifier is kept.
      */
     static String storablePurl(Purl purl, PurlQualifiers qualifiers) {
         if (canonicalLengthAtLeast(purl) > MAX_TEXT) {
             return null;
         }
         String canonical = purl.canonical();
-        if (!Objects.equals(qualifiers.fullVersion(purl), purl.version())) {
-            canonical += "?epoch=" + qualifiers.epoch();
+        String epoch = Objects.equals(qualifiers.fullVersion(purl), purl.version())
+                ? null : "epoch=" + qualifiers.epoch();
+        if (qualifiers.distro() != null) {
+            String withDistro = storable(withQualifiers(canonical, "distro=" + encode(qualifiers.distro()), epoch));
+            if (withDistro != null) {
+                return withDistro;
+            }
         }
-        return storable(canonical);
+        return storable(withQualifiers(canonical, epoch));
+    }
+
+    /** The package URL with the qualifiers that are not null, joined by {@code &} after a {@code ?}. */
+    private static String withQualifiers(String canonical, String... qualifiers) {
+        StringJoiner joined = new StringJoiner("&", "?", "").setEmptyValue("");
+        for (String qualifier : qualifiers) {
+            if (qualifier != null) {
+                joined.add(qualifier);
+            }
+        }
+        return canonical + joined;
+    }
+
+    /** Percent-encodes as the core's {@code Purl} does, which {@link PurlQualifiers#parse} decodes. */
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20").replace("%3A", ":")
+                .replace("%7E", "~");
     }
 
     /**

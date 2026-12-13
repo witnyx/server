@@ -194,10 +194,15 @@ final class LoopbackOsv implements AutoCloseable {
      * database do not change its batches.
      */
     static void deployTo(TenantDirectory directory, ApiKeys keys, DeployRecorder deploys, String environment) {
+        deployTo(directory, keys, deploys, environment, resource("/sbom/cyclonedx-small.json"));
+    }
+
+    /** A new tenant's deploy of {@code sbom} to {@code environment}. */
+    static void deployTo(TenantDirectory directory, ApiKeys keys, DeployRecorder deploys, String environment,
+                         byte[] sbom) {
         UUID tenant = directory.createTenant("OSV test " + UUID.randomUUID()).id();
         UUID service = directory.createService(tenant, "shop-api").id();
         NewApiKey key = keys.create(tenant, service);
-        byte[] sbom = resource("/sbom/cyclonedx-small.json");
         byte[] metadata = ("{\"uploadVersion\":1,\"environment\":\"" + environment + "\",\"event\":\"deploy\"}")
                 .getBytes(StandardCharsets.UTF_8);
         deploys.record(new ApiKeyPrincipal(key.id(), key.prefix(), tenant, service), UploadMetadata.parse(metadata),

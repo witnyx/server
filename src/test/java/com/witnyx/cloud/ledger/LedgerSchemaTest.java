@@ -178,6 +178,34 @@ class LedgerSchemaTest extends DatabaseTest {
         }
     }
 
+    /** V14 (issue #16): the ecosystem is NULL unless written, 1 to 200 characters, and for OSV and GitHub rows only. */
+    @Test
+    void theEcosystemIsNullUnlessWrittenAtMost200CharactersAndKeptForOsvAndGitHubRowsOnly() {
+        String id = recordId();
+        ownerJdbc().sql(insert("ledger_observations", observationRow(id, ownerInput()))).update();
+        Map<String, String> ghsa = observationRow(recordId(), ownerInput());
+        ghsa.put("source", "'ghsa'");
+        ghsa.put("ecosystem", "'" + "e".repeat(200) + "'");
+
+        assertThat(ownerJdbc().sql("SELECT ecosystem IS NULL FROM ledger_observations WHERE record_id = ?")
+                .param(id).query(Boolean.class).single()).isTrue();
+        assertThat(ownerJdbc().sql(insert("ledger_observations", ghsa)).update()).isOne();
+        for (String ecosystem : List.of("''", "'" + "e".repeat(201) + "'")) {
+            Map<String, String> row = observationRow(recordId(), ownerInput());
+            row.put("ecosystem", ecosystem);
+            assertThatThrownBy(() -> ownerJdbc().sql(insert("ledger_observations", row)).update())
+                    .as("%d characters", ecosystem.length() - 2)
+                    .rootCause().hasMessageContaining("ledger_observations_ecosystem_length");
+        }
+        for (String source : List.of("cisa-kev", "enisa-kev", "euvd", "nvd")) {
+            Map<String, String> row = observationRow(recordId(), ownerInput());
+            row.put("source", "'" + source + "'");
+            row.put("ecosystem", "'Debian:12'");
+            assertThatThrownBy(() -> ownerJdbc().sql(insert("ledger_observations", row)).update()).as(source)
+                    .rootCause().hasMessageContaining("ledger_observations_ecosystem_osv_only");
+        }
+    }
+
     @Test
     void theLookupIndexesExist() {
         List<String> definitions = ownerJdbc().sql("""

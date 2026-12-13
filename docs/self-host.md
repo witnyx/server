@@ -633,7 +633,7 @@ With a local build ([The demo](#the-demo-stays-on-your-machine)), build the new 
 
 ## Derive the ledger again
 
-The ledger is derived from the documents the server stored, which stay archived and anchored. A release that reads more of them changes only what is derived from then on. Its notes then say to derive the rows stored before again: for example, the release that starts reading the CVEs that Debian, Ubuntu and Red Hat-family records name in `upstream`.
+The ledger is derived from the documents the server stored, which stay archived and anchored. A release that reads more of them changes only what is derived from then on. Its notes then say to derive the rows stored before again: for example, the release that starts reading the CVEs that Debian, Ubuntu and Red Hat-family records name in `upstream`, and the distribution release each OSV entry is for, its `ecosystem`. Until then, rows stored before are read as before.
 
 This clears what was derived, and the next build derives it all again from the first entry, in order, so each observation keeps its earliest date:
 - **Cleared:** `ledger_inputs` and `ledger_observations`, nothing else.

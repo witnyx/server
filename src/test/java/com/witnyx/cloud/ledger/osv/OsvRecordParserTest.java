@@ -16,11 +16,13 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /** OSV records become one observed observation per affected package (spec section 6.3, rulings 25 and 28). */
 class OsvRecordParserTest {
@@ -53,7 +55,7 @@ class OsvRecordParserTest {
                 List.of("CVE-2021-44228"), LOG4J_CORE, json("""
                         {"ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "2.13.0"}, {"fixed": "2.15.0"}]}],
                          "versions": ["2.13.0", "2.13.1", "2.13.2", "2.13.3", "2.14.0", "2.14.1"]}"""),
-                false, RECORDED_AT, sha256, null));
+                false, RECORDED_AT, sha256, null, List.of(), "Maven"));
         assertThat(observations.getFirst().aliases()).containsExactly("CVE-2021-44228", GHSA);
         assertThat(observations.get(4).affected()).isEqualTo(json("{\"ranges\": [], \"versions\": [\"6.3.2.1\"]}"));
         assertThat(observations).allSatisfy(observation -> {
@@ -236,7 +238,7 @@ class OsvRecordParserTest {
                 List.of("CVE-2021-44228"), LOG4J_CORE, json("""
                         {"ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.15.0"}]}],
                          "versions": []}"""),
-                false, committed, Sha256.hex(body), historyRef));
+                false, committed, Sha256.hex(body), historyRef, List.of(), "Maven"));
     }
 
     @Test
@@ -328,18 +330,71 @@ class OsvRecordParserTest {
                 .isEqualTo(List.of());
     }
 
-    /** A record without {@code upstream}, such as GitHub's, keeps the content hash it had before the column. */
+    /**
+     * A record without {@code upstream}, such as GitHub's, hashes no {@code upstream} member, as before the column. Its
+     * entries' ecosystem is in the hash since issue #16, so its rows are new ones once the ledger is derived again.
+     */
     @Test
-    void aRecordWithoutUpstreamKeepsItsContentHash() throws LedgerRejectedException {
+    void aRecordWithoutUpstreamHashesNoUpstream() throws LedgerRejectedException {
         byte[] body = fixture("GHSA-jfh8-c2jp-5v3q.json");
 
         for (Observation observation : parser.parse(input(body, RECORD_KEY))) {
             assertThat(observation.upstream()).isEmpty();
-            assertThat(observation.contentSha256()).isEqualTo(new Observation(observation.source(),
-                    observation.grade(), observation.recordId(), observation.aliases(), observation.packageKey(),
-                    observation.affected(), observation.exploited(), observation.asOf(),
-                    observation.artefactSha256(), observation.historyRef()).contentSha256());
+            Map<String, Object> content = new LinkedHashMap<>();
+            content.put("aliases", observation.aliases());
+            content.put("packageKey", observation.packageKey());
+            content.put("affected", observation.affected());
+            content.put("exploited", observation.exploited());
+            content.put("ecosystem", "Maven");
+            assertThat(observation.contentSha256()).isEqualTo(Sha256.hex(CanonicalJson.canonicalBytes(content)));
         }
+    }
+
+    // --- ecosystem (issue #16) ---
+
+    /** Each observation keeps its entry's {@code package.ecosystem} as OSV wrote it. */
+    @Test
+    void eachObservationKeepsItsEntrysEcosystem() throws LedgerRejectedException {
+        assertThat(parse("DEBIAN-CVE-2023-4911.json", "DEBIAN-CVE-2023-4911")).extracting(Observation::ecosystem)
+                .containsExactly("Debian:12", "Debian:13", "Debian:14");
+        assertThat(parse("UBUNTU-CVE-2022-40735.json", "UBUNTU-CVE-2022-40735"))
+                .extracting(Observation::packageKey, Observation::ecosystem)
+                .containsExactly(tuple("deb:openssl", "Ubuntu:22.04:LTS"),
+                        tuple("deb:nodejs", "Ubuntu:Pro:22.04:LTS"),
+                        tuple("deb:openssl", "Ubuntu:Pro:FIPS-preview:22.04:LTS"),
+                        tuple("deb:openssl", "Ubuntu:Pro:FIPS-updates:22.04:LTS"));
+        assertThat(parse("GHSA-jfh8-c2jp-5v3q.json", "GHSA-jfh8-c2jp-5v3q")).extracting(Observation::ecosystem)
+                .containsOnly("Maven");
+    }
+
+    /**
+     * Red Hat's E4S and TUS streams of 8.8 fix openssl in the same version: the two entries differ only in their
+     * ecosystem, so they are two observations with two hashes, and the store keeps both. Before issue #16 they had
+     * one hash, and only the first was kept.
+     */
+    @Test
+    void twoEntriesThatDifferOnlyInTheirEcosystemAreTwoRows() throws LedgerRejectedException {
+        List<Observation> openssl = parse("RHSA-2026_38805.json", "RHSA-2026:38805").stream()
+                .filter(observation -> "rpm:openssl".equals(observation.packageKey())).toList();
+
+        assertThat(openssl).extracting(Observation::ecosystem)
+                .containsExactly("Red Hat:rhel_e4s:8.8::baseos", "Red Hat:rhel_tus:8.8::baseos");
+        assertThat(openssl.get(0).affected()).isEqualTo(openssl.get(1).affected());
+        assertThat(openssl.get(0).contentSha256()).isNotEqualTo(openssl.get(1).contentSha256());
+    }
+
+    /** An ecosystem the table cannot hold is left out, and the entry is still read through its package URL. */
+    @Test
+    void anEcosystemOver200CharactersIsLeftOutAndTheEntryRead() throws LedgerRejectedException {
+        String record = """
+                {"id": "OSV-2026-1", "affected": [
+                  {"package": {"ecosystem": "%s", "name": "left-pad", "purl": "pkg:npm/left-pad"},
+                   "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]}]},
+                  {"package": {"ecosystem": "npm", "name": "left-pad"}}]}""".formatted("e".repeat(201));
+
+        assertThat(parser.parse(input(utf8(record), RECORD_KEY)))
+                .extracting(Observation::packageKey, Observation::ecosystem)
+                .containsExactly(tuple("npm:left-pad", null), tuple("npm:left-pad", "npm"));
     }
 
     private List<Observation> parse(String fixture, String id) throws LedgerRejectedException {
