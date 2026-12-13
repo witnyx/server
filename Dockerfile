@@ -24,7 +24,7 @@ LABEL org.opencontainers.image.source="https://github.com/witnyx/server" \
       org.opencontainers.image.title="Witnyx server" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
-      com.witnyx.core-version="0.4.2"
+      com.witnyx.core-version="0.6.1"
 
 USER 10001:10001
 WORKDIR /app

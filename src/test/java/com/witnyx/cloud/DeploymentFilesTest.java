@@ -69,6 +69,28 @@ class DeploymentFilesTest {
 
     /** .dockerignore: the image's build sees only the jar, the notice scripts/notice.sh builds, and the licence. */
     private static final String DOCKER_CONTEXT = "*\n!target/witnyx-cloud.jar\n!target/NOTICE\n!LICENSE\n";
+    private static final String REPOSITORIES = """
+
+            <repositories>
+                <repository>
+                    <id>central</id>
+                    <url>https://repo.maven.apache.org/maven2</url>
+                    <snapshots>
+                        <enabled>false</enabled>
+                    </snapshots>
+                </repository>
+                <repository>
+                    <id>witnyx</id>
+                    <url>https://maven.witnyx.dev</url>
+                    <releases>
+                        <checksumPolicy>fail</checksumPolicy>
+                    </releases>
+                    <snapshots>
+                        <enabled>false</enabled>
+                    </snapshots>
+                </repository>
+            </repositories>
+        """;
 
     /** The proxy's image (plan C5B1, Global Constraints), pinned by its index digest. */
     private static final String CADDY_IMAGE =
@@ -802,8 +824,8 @@ class DeploymentFilesTest {
     }
 
     /**
-     * Production images are built by deploy/build-image.sh with the core the pom names, released on Maven Central
-     * (plan M9b, ruling M9b-6): the script installs no core, and labels the image with the pom's version. Since plan
+     * Production images are built by deploy/build-image.sh with the released core the pom names (plan M9b, ruling
+     * M9b-6): the script installs no core, and labels the image with the pom's version. Since plan
      * C5A it builds the web app first, offline from its lockfile, and refuses a jar without it. The script's text is
      * pinned here, not its behaviour; the owner runs it.
      */
@@ -846,12 +868,12 @@ class DeploymentFilesTest {
     }
 
     /**
-     * The core is the release on Maven Central (plan M9b, ruling M9b-6): CI installs none, and no commit is named. The
-     * build job's last step is the verify.
+     * The core is a release (plan M9b, ruling M9b-6): CI installs none, and no commit is named. The build job's last
+     * step is the verify.
      */
     @Test
     @SuppressWarnings("unchecked")
-    void ciBuildsWithTheCoreFromMavenCentral() throws IOException {
+    void ciBuildsWithAReleasedCore() throws IOException {
         String ci = read(".github/workflows/ci.yml");
         assertThat(ci).doesNotContain("core-ref").doesNotContain("core-src");
         Map<String, Map<String, Object>> jobs =
@@ -859,6 +881,22 @@ class DeploymentFilesTest {
         List<Map<String, Object>> steps = (List<Map<String, Object>>) jobs.get("build").get("steps");
         assertThat(steps.getLast()).containsEntry("run", "mvn -B -ntp verify");
         assertThat(Files.exists(Path.of(".github/core-ref"))).isFalse();
+    }
+
+    /**
+     * Every release of the core is on the Witnyx Maven repository; Maven Central gets only x.y.0 releases. Central is
+     * named first because Maven asks the repositories a pom names before its own Central: without it, every dependency
+     * would be asked of maven.witnyx.dev first. That repository gives releases only, a wrong checksum stops the build,
+     * and no plugin comes from it.
+     */
+    @Test
+    void thePomAsksMavenCentralFirstThenTheWitnyxRepository() throws IOException {
+        String pom = read("pom.xml");
+        Matcher repositories = Pattern.compile("(?s)\n    <repositories>\n.*?\n    </repositories>\n").matcher(pom);
+        assertThat(repositories.find()).isTrue();
+        assertThat(repositories.group()).isEqualTo(REPOSITORIES);
+        assertThat(repositories.find()).isFalse();
+        assertThat(pom).doesNotContain("<pluginRepositories>").doesNotContain("<pluginRepository>");
     }
 
     /**

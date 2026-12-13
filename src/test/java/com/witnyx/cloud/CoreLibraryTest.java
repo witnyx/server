@@ -45,10 +45,11 @@ class CoreLibraryTest {
         assertThat(sbom.sha256()).isEqualTo(Sha256.hex(bytes)).isEqualTo(SMALL_SBOM_SHA256);
     }
 
+    /** The released jar the pom names, from Maven Central or the Witnyx Maven repository (DeploymentFilesTest). */
     @Test
-    void theCoreIsTheReleaseFromMavenCentral() {
+    void theCoreIsTheReleaseThePomNames() {
         assertThat(Sbom.class.getProtectionDomain().getCodeSource().getLocation().getPath())
-                .endsWith("/com/witnyx/witnyx-core/0.4.2/witnyx-core-0.4.2.jar");
+                .endsWith("/com/witnyx/witnyx-core/0.6.1/witnyx-core-0.6.1.jar");
     }
 
     /** Spring Boot 4.1.2 manages Jackson 2 at 2.21.7; the pom overrides it to the core's 2.23.0. */

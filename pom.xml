@@ -22,8 +22,8 @@
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <bouncycastle.version>1.87</bouncycastle.version>
-        <!-- Released on Maven Central (com.witnyx:witnyx-core); see README.md -->
-        <witnyx-core.version>0.4.2</witnyx-core.version>
+        <!-- A release of com.witnyx:witnyx-core, from the repositories below; see README.md -->
+        <witnyx-core.version>0.6.1</witnyx-core.version>
         <!-- The only managed version overridden here: the core is built and tested with Jackson 2.23.0,
              while Spring Boot 4.1.2 manages Jackson 2 at 2.21.7 and itself runs on Jackson 3 (plan C2 ruling 2). -->
         <jackson-2-bom.version>2.23.0</jackson-2-bom.version>
@@ -33,6 +33,29 @@
              1194, which is installed on the build machine, so nothing is downloaded. -->
         <playwright.version>1.65.2</playwright.version>
     </properties>
+
+    <!-- Every release of the core is on the Witnyx Maven repository, which holds only com.witnyx; Maven Central
+         gets only x.y.0 releases. Central is named here, first, because Maven asks the repositories a pom names
+         before its own Central (DeploymentFilesTest pins this block). -->
+    <repositories>
+        <repository>
+            <id>central</id>
+            <url>https://repo.maven.apache.org/maven2</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+        <repository>
+            <id>witnyx</id>
+            <url>https://maven.witnyx.dev</url>
+            <releases>
+                <checksumPolicy>fail</checksumPolicy>
+            </releases>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
 
     <dependencies>
         <dependency>

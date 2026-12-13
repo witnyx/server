@@ -35,19 +35,22 @@ Needs Java 25, Maven 3.10 and a running Docker (the tests start PostgreSQL 18 wi
 mvn -q verify
 ```
 
-The first run fetches the core library `com.witnyx:witnyx-core` from Maven Central; after that, `-o` works.
+The first run fetches the core library `com.witnyx:witnyx-core`; after that, `-o` works. Every release of the core is on the Witnyx Maven repository, `https://maven.witnyx.dev`, and Maven Central gets only `x.y.0` releases. The pom asks Central first, then the Witnyx repository, which holds only `com.witnyx`.
 
-To check the core online (the server uses 0.4.2; Central keeps every release):
+To check the core online (the server uses 0.6.1):
 
 ```bash
-curl -fsS https://repo1.maven.org/maven2/com/witnyx/witnyx-core/maven-metadata.xml | grep -o '<release>[^<]*'
+curl -fsS https://maven.witnyx.dev/com/witnyx/witnyx-core/maven-metadata.xml | grep -o '<release>[^<]*'
 ```
 
-It prints the newest release, `<release>0.4.2` or a later one. The local jar's SHA-1 must equal the one Maven Central publishes for 0.4.2:
+It prints the newest release, `<release>0.6.1` or a later one. The local jar must be the released one: its SHA-1 equals the one the repository publishes, and it verifies with the Witnyx release key, `C0B2C589CE7A32BABE881CF19A1C37F0AF9464A4` (`Witnyx releases <hello@witnyx.dev>`):
 
 ```bash
-shasum -a 1 ~/.m2/repository/com/witnyx/witnyx-core/0.4.2/witnyx-core-0.4.2.jar
-curl -fsS https://repo1.maven.org/maven2/com/witnyx/witnyx-core/0.4.2/witnyx-core-0.4.2.jar.sha1
+shasum -a 1 ~/.m2/repository/com/witnyx/witnyx-core/0.6.1/witnyx-core-0.6.1.jar
+curl -fsS https://maven.witnyx.dev/com/witnyx/witnyx-core/0.6.1/witnyx-core-0.6.1.jar.sha1
+curl -fsSLO https://maven.witnyx.dev/com/witnyx/witnyx-core/0.6.1/witnyx-core-0.6.1.jar.asc
+gpg --keyserver keyserver.ubuntu.com --recv-keys C0B2C589CE7A32BABE881CF19A1C37F0AF9464A4
+gpg --verify witnyx-core-0.6.1.jar.asc ~/.m2/repository/com/witnyx/witnyx-core/0.6.1/witnyx-core-0.6.1.jar
 ```
 
 ## The web app
