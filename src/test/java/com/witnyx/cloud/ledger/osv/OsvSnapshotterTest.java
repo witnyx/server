@@ -403,6 +403,48 @@ class OsvSnapshotterTest extends DatabaseTest {
         assertThat(output).doesNotContain("ledger: osv stopped after");
     }
 
+    /**
+     * OSV answers a package URL with a {@code distro} qualifier with no records at all, so the query leaves it out
+     * (issue #16): two package URLs that differ only in it are one query. The epoch stays, as OSV reads it in the
+     * version. The deploy goes to an environment of its own, so the other tests' production stays as it was.
+     */
+    @Test
+    void theQueryLeavesOutTheDistroAndAsksEachPackageUrlOnce() {
+        String environment = "distro-" + UUID.randomUUID().toString().substring(0, 8);
+        LoopbackOsv.deployTo(directory, keys, deploys, environment, sbom(
+                "pkg:deb/debian/openssl@3.0.11-1~deb12u2?arch=amd64&distro=debian-12",
+                "pkg:deb/debian/openssl@3.0.11-1~deb12u2?arch=arm64&distro=debian-11",
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?arch=x86_64&distro=almalinux-8&epoch=1",
+                "pkg:npm/lodash@4.17.20"));
+        LedgerProperties distroProduction = new LedgerProperties(true, "-", "-", Duration.ofHours(23),
+                List.of(environment));
+        assertThat(production.purls(List.of(environment))).containsExactly(
+                "pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-11",
+                "pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",
+                "pkg:npm/lodash@4.17.20",
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?distro=almalinux-8&epoch=1");
+
+        new OsvSnapshotter(properties(1, 10, 20000), distroProduction, production, recorder, clock).snapshot();
+
+        assertThat(osv.queries()).containsExactly(
+                "{\"queries\":[{\"package\":{\"purl\":\"pkg:deb/debian/openssl@3.0.11-1~deb12u2\"}}]}",
+                "{\"queries\":[{\"package\":{\"purl\":\"pkg:npm/lodash@4.17.20\"}}]}",
+                "{\"queries\":[{\"package\":{\"purl\":\"pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?epoch=1\"}}]}");
+    }
+
+    @Test
+    void theDistroIsTheOnlyQualifierLeftOut() {
+        assertThat(OsvSnapshotter.withoutDistro(List.of(
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?distro=almalinux-8&epoch=1",
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?epoch=1",
+                "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16?distro=fips-preview%2Fjammy%20lts",
+                "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16",
+                "pkg:npm/distro@1.0.0"))).containsExactly(
+                "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16",
+                "pkg:npm/distro@1.0.0",
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?epoch=1");
+    }
+
     @Test
     void nothingIsFetchedOrRecordedWhenDisabledOrWhenNothingIsInProduction() {
         long headBefore = headSeq();
@@ -494,6 +536,18 @@ class OsvSnapshotterTest extends DatabaseTest {
     /** The key of the run's query item {@code number} when the run starts now. */
     private String queryKey(int number) {
         return "query@" + RUN_START.format(clock.instant()) + "/" + String.format(Locale.ROOT, "%04d", number);
+    }
+
+    /** A CycloneDX 1.6 SBOM with one library per package URL. */
+    private static byte[] sbom(String... purls) {
+        StringBuilder components = new StringBuilder();
+        for (int i = 0; i < purls.length; i++) {
+            components.append(i == 0 ? "" : ",").append("{\"type\":\"library\",\"bom-ref\":\"c").append(i)
+                    .append("\",\"name\":\"c").append(i).append("\",\"version\":\"1\",\"purl\":\"")
+                    .append(purls[i]).append("\"}");
+        }
+        return ("{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"version\":1,\"components\":["
+                + components + "]}").getBytes(StandardCharsets.UTF_8);
     }
 
     private OsvSnapshotter snapshotter(int batchSize, int maxPages, int maxRecords) {

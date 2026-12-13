@@ -213,13 +213,14 @@ class SbomIntakeTest {
 
     /**
      * Syft writes an RPM's epoch only as a qualifier, and OSV's ranges carry it in their versions (issue #10), so
-     * the epoch is kept when it changes the version rpm or dpkg compares. No other qualifier is kept.
+     * the epoch is kept when it changes the version rpm or dpkg compares. Besides {@code distro}, no other qualifier
+     * is kept.
      */
     @Test
-    void anEpochThatChangesTheVersionIsKeptAsTheOnlyQualifier() {
+    void anEpochThatChangesTheVersionIsKept() {
         byte[] bytes = cycloneDx("1.6",
                 component("openssl", "1:1.1.1k-9.el8_7",
-                        "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?arch=x86_64&distro=almalinux-8&epoch=1"),
+                        "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?arch=x86_64&epoch=1"),
                 component("tzdata", "2023c-1.el8", "pkg:rpm/almalinux/tzdata@2023c-1.el8?arch=noarch&epoch=0"),
                 component("curl", "1:7.61.1-30.el8", "pkg:rpm/almalinux/curl@1%3A7.61.1-30.el8?epoch=1"),
                 component("bash", "2:5.2-1", "pkg:deb/debian/bash@5.2-1?epoch=2"),
@@ -234,6 +235,44 @@ class SbomIntakeTest {
                 "pkg:deb/debian/bash@5.2-1?epoch=2",
                 // only rpm and deb versions have an epoch
                 "pkg:npm/left-pad@1.3.0");
+    }
+
+    /**
+     * The {@code distro} qualifier is kept too (issue #16): it names the distribution release a Linux package was built
+     * for, so known-when reads only the OSV entries for it. It comes before the epoch, as the purl spec's canonical
+     * form sorts qualifiers, percent-encoded as the core encodes a package URL. An empty one is not kept.
+     */
+    @Test
+    void theDistroIsKeptBeforeTheEpoch() {
+        byte[] bytes = cycloneDx("1.6",
+                component("openssl", "1:1.1.1k-9.el8_7",
+                        "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?arch=x86_64&distro=almalinux-8&epoch=1"),
+                component("openssl", "3.0.11-1~deb12u2",
+                        "pkg:deb/debian/openssl@3.0.11-1~deb12u2?arch=amd64&distro=debian-12"),
+                component("busybox", "1.36.1-r29", "pkg:apk/alpine/busybox@1.36.1-r29?arch=x86_64&distro=3.20.3"),
+                component("openssl", "3.0.2-0ubuntu1.16",
+                        "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16?DISTRO=fips-preview%2Fjammy%20lts"),
+                component("bash", "5.2-1", "pkg:deb/debian/bash@5.2-1?distro=&epoch=2"));
+
+        assertThat(SbomIntake.read(bytes).rows()).extracting(ComponentRow::purl).containsExactly(
+                "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?distro=almalinux-8&epoch=1",
+                "pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",
+                "pkg:apk/alpine/busybox@1.36.1-r29?distro=3.20.3",
+                "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16?distro=fips-preview%2Fjammy%20lts",
+                "pkg:deb/debian/bash@5.2-1?epoch=2");
+    }
+
+    /** A distro that would make the package URL too long is left out, and the package URL kept without it. */
+    @Test
+    void aDistroThatMakesThePackageUrlTooLongIsLeftOut() {
+        // "pkg:rpm/", the name, "@1.0-1" and "?epoch=1": 2,048 characters
+        String name = "a".repeat(SbomIntake.MAX_TEXT - 22);
+        byte[] bytes = cycloneDx("1.6",
+                component("long", "1:1.0-1", "pkg:rpm/" + name + "@1.0-1?distro=almalinux-8&epoch=1"),
+                component("short", "1.0-1", "pkg:rpm/short@1.0-1?distro=" + "d".repeat(SbomIntake.MAX_TEXT)));
+
+        assertThat(SbomIntake.read(bytes).rows()).extracting(ComponentRow::purl)
+                .containsExactly("pkg:rpm/" + name + "@1.0-1?epoch=1", "pkg:rpm/short@1.0-1");
     }
 
     /** The epoch is part of the version, so a package URL too long to keep with it is dropped, never kept without. */

@@ -65,6 +65,10 @@ class KnownWhenTest {
     private static final String CISA_FILE = "/archiver/cisa-kev.json";
     private static final String OSV_FILE = "/ledger/osv/GHSA-jfh8-c2jp-5v3q.json";
     private static final String GHSA_FILE = "/ledger/osv/GHSA-jfh8-c2jp-5v3q-a251e548.json";
+    private static final String ALSA_2025_1330 = "/ledger/osv/ALSA-2025_1330.json";
+    private static final String UBUNTU_CVE_2022_40735 = "/ledger/osv/UBUNTU-CVE-2022-40735.json";
+    private static final String ALMALINUX_8_OPENSSL =
+            "pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?distro=almalinux-8&epoch=1";
 
     private static final Sighting KEV_LISTED = new Sighting("cisa-kev", CVE, RECONSTRUCTED, KEV_DATE_ADDED,
             KEV_FILE_SHA, KEV_HISTORY_REF, 24);
@@ -432,6 +436,152 @@ class KnownWhenTest {
     }
 
     /** The observations of a stored OSV record, as the ledger's parser derives them at OSV_RECORDED. */
+    // --- the distribution rule (issue #16), on records as OSV served them on 2026-12-13 ---
+
+    /**
+     * AlmaLinux's ALSA-2025:1330 is for AlmaLinux 9 only, and its range would include an AlmaLinux 8 openssl. That one
+     * does not read it. An AlmaLinux openssl whose release is not known reads it, as the core does, and so does an
+     * AlmaLinux 9 one.
+     */
+    @Test
+    void aRecordForAnotherReleaseOnlyIsNotRead() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(50, osvRecord(50, ALSA_2025_1330, "ALSA-2025:1330"));
+
+        assertThat(ledger.knownWhen(ALMALINUX_8_OPENSSL).vulnerabilities()).isEmpty();
+        for (String purl : List.of("pkg:rpm/almalinux/openssl@1.1.1k-9.el8_7?epoch=1",
+                "pkg:rpm/almalinux/openssl@3.2.2-6.el9_5?distro=almalinux-9.5&epoch=1")) {
+            assertThat(ledger.knownWhen(purl).vulnerabilities()).as(purl).extracting(Vulnerability::ids)
+                    .containsExactly(List.of("ALSA-2025:1330", "CVE-2024-12797"));
+        }
+    }
+
+    /**
+     * Rocky Linux's RLSA-2025:1330 is the same fix for the same CVE, under the same package key. An AlmaLinux openssl
+     * never reads it, with its release or without, and a Rocky Linux one reads only it. A Debian openssl never reads
+     * Ubuntu's entries, though the FIPS-preview one has no fix and so includes every version.
+     */
+    @Test
+    void anotherDistributionsEntriesAreNeverRead() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(50, osvRecord(50, ALSA_2025_1330, "ALSA-2025:1330"));
+        ledger.add(51, osvRecord(51, "/ledger/osv/RLSA-2025_1330.json", "RLSA-2025:1330"));
+        ledger.add(52, osvRecord(52, UBUNTU_CVE_2022_40735, "UBUNTU-CVE-2022-40735"));
+
+        for (String purl : List.of("pkg:rpm/almalinux/openssl@3.2.2-6.el9_5?distro=almalinux-9&epoch=1",
+                "pkg:rpm/almalinux/openssl@3.2.2-6.el9_5?epoch=1")) {
+            assertThat(ledger.knownWhen(purl).vulnerabilities()).as(purl).extracting(Vulnerability::ids)
+                    .containsExactly(List.of("ALSA-2025:1330", "CVE-2024-12797"));
+        }
+        assertThat(ledger.knownWhen("pkg:rpm/rocky-linux/openssl@3.2.2-6.el9_5?distro=rocky-linux-9&epoch=1")
+                .vulnerabilities()).extracting(Vulnerability::ids)
+                .containsExactly(List.of("CVE-2024-12797", "RLSA-2025:1330"));
+        for (String purl : List.of("pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",
+                "pkg:deb/debian/openssl@3.0.11-1~deb12u2")) {
+            assertThat(ledger.knownWhen(purl).vulnerabilities()).as(purl).isEmpty();
+        }
+    }
+
+    /**
+     * DSA-5514-1 has entries for Debian 11 and 12, DEBIAN-CVE-2023-4911 for Debian 12, 13 and 14. A Debian 11 glibc
+     * reads the advisory's Debian 11 entry only; Debian 12's ranges, which include its version, are not read.
+     */
+    @Test
+    void aDebianReleaseReadsOnlyItsOwnEntries() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(30, osvRecord(30, "/ledger/osv/DEBIAN-CVE-2023-4911.json", "DEBIAN-CVE-2023-4911"));
+        ledger.add(31, osvRecord(31, "/ledger/osv/DSA-5514-1.json", "DSA-5514-1"));
+
+        KnownWhen answer = ledger.knownWhen("pkg:deb/debian/glibc@2.31-13%2Bdeb11u6?arch=amd64&distro=debian-11");
+
+        assertThat(answer.vulnerabilities()).singleElement().satisfies(vulnerability -> {
+            assertThat(vulnerability.ids()).containsExactly("CVE-2023-4911", "DSA-5514-1");
+            assertThat(vulnerability.listed()).extracting(Sighting::recordId).containsExactly("DSA-5514-1");
+        });
+    }
+
+    /**
+     * Red Hat names minor releases in its ecosystems: RHSA-2025:21248 is for "enterprise_linux:10.1", RHSA-2026:38805
+     * for the 8.8 E4S and TUS streams. Each counts for every release with the same major version, as the core reads
+     * them; a Red Hat 9 openssl, whose version both ranges would include, reads neither.
+     */
+    @Test
+    void redHatMinorReleasesCountForTheirMajorRelease() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(60, osvRecord(60, "/ledger/osv/RHSA-2025_21248.json", "RHSA-2025:21248"));
+        ledger.add(61, osvRecord(61, "/ledger/osv/RHSA-2026_38805.json", "RHSA-2026:38805"));
+
+        for (String release : List.of("rhel-10.1", "rhel-10.0")) {
+            assertThat(ledger.knownWhen("pkg:rpm/redhat/openssl@3.5.1-3.el10?distro=" + release + "&epoch=1")
+                    .vulnerabilities()).as(release).extracting(Vulnerability::ids)
+                    .containsExactly(List.of("CVE-2025-9230", "RHSA-2025:21248"));
+        }
+        assertThat(ledger.knownWhen("pkg:rpm/redhat/openssl@1.1.1k-9.el8_7?distro=rhel-8.7&epoch=1")
+                .vulnerabilities()).extracting(Vulnerability::ids)
+                .containsExactly(List.of("CVE-2026-28390", "RHSA-2026:38805"));
+        assertThat(ledger.knownWhen("pkg:rpm/redhat/openssl@1.0.2k-26.el9?distro=rhel-9.6&epoch=1")
+                .vulnerabilities()).isEmpty();
+    }
+
+    /**
+     * UBUNTU-CVE-2022-40735 has an entry for Ubuntu 22.04 itself and two for its FIPS variants. A 22.04 openssl reads
+     * only the release's entry, which says 3.0.2-0ubuntu1.16 is fixed. FIPS-preview's entry has no fix: it is read
+     * only when the release is not known.
+     */
+    @Test
+    void theReleaseItselfIsReadBeforeItsVariants() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(52, osvRecord(52, UBUNTU_CVE_2022_40735, "UBUNTU-CVE-2022-40735"));
+        List<String> ids = List.of("CVE-2022-40735", "UBUNTU-CVE-2022-40735");
+
+        assertThat(ledger.knownWhen("pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16?distro=ubuntu-22.04")
+                .vulnerabilities()).isEmpty();
+        assertThat(ledger.knownWhen("pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15?distro=ubuntu-22.04")
+                .vulnerabilities()).extracting(Vulnerability::ids).containsExactly(ids);
+        assertThat(ledger.knownWhen("pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.16").vulnerabilities())
+                .extracting(Vulnerability::ids).containsExactly(ids);
+    }
+
+    /**
+     * USN-5051-2 names Ubuntu 14.04 and 16.04 only as Ubuntu Pro. A 16.04 openssl reads its Pro entry; a 14.04 one does
+     * not read 16.04's, whose range would include its version.
+     */
+    @Test
+    void aVariantIsReadWhenTheRecordHasNoEntryForTheReleaseItself() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(53, osvRecord(53, "/ledger/osv/USN-5051-2.json", "USN-5051-2"));
+
+        assertThat(ledger.knownWhen("pkg:deb/ubuntu/openssl@1.0.2g-1ubuntu4.20?distro=ubuntu-16.04")
+                .vulnerabilities()).extracting(Vulnerability::ids)
+                .containsExactly(List.of("CVE-2021-3712", "USN-5051-2"));
+        assertThat(ledger.knownWhen("pkg:deb/ubuntu/openssl@1.0.2g-1ubuntu4.20?distro=ubuntu-14.04")
+                .vulnerabilities()).isEmpty();
+    }
+
+    /**
+     * A row stored before issue #16 has no ecosystem. It is read as before, beside the newer rows of its record, until
+     * the ledger is derived again, so its earlier date still counts. An ecosystem outside the table, such as Wolfi's
+     * for an Alpine package, is read too.
+     */
+    @Test
+    void aRowWithoutAnEcosystemAndOneOutsideTheTableAreReadAsBefore() throws LedgerRejectedException {
+        Ledger ledger = new Ledger();
+        ledger.add(49, List.of(new Observation("osv", OBSERVED, "ALSA-2025:1330", List.of(), "rpm:openssl",
+                rpmRange("0", "1:3.2.2-6.el9_5.1"), false, T1, SHA, null, List.of("CVE-2024-12797"))));
+        ledger.add(50, osvRecord(50, ALSA_2025_1330, "ALSA-2025:1330"));
+        ledger.add(70, List.of(new Observation("osv", OBSERVED, "CGA-2222-3333-4444", List.of(), "apk:openssl",
+                rpmRange("0", "3.3.2-r1"), false, T1, SHA, null, List.of(), "Wolfi")));
+
+        assertThat(ledger.knownWhen(ALMALINUX_8_OPENSSL).vulnerabilities()).singleElement()
+                .satisfies(vulnerability -> {
+                    assertThat(vulnerability.ids()).containsExactly("ALSA-2025:1330", "CVE-2024-12797");
+                    assertThat(vulnerability.listed()).extracting(Sighting::asOf, Sighting::systemSeq)
+                            .containsExactly(tuple(T1, 49L));
+                });
+        assertThat(ledger.knownWhen("pkg:apk/alpine/openssl@3.3.2-r0?arch=x86_64&distro=alpine-3.20.3")
+                .vulnerabilities()).extracting(Vulnerability::ids).containsExactly(List.of("CGA-2222-3333-4444"));
+    }
+
     private static List<Observation> osvRecord(long systemSeq, String file, String id) throws LedgerRejectedException {
         byte[] record = resource(file);
         return new OsvRecordParser().parse(new ParseInput("osv", systemSeq, OSV_RECORDED, Sha256.hex(record), record,

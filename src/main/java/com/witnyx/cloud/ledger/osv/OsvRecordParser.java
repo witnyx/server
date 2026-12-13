@@ -57,6 +57,9 @@ public class OsvRecordParser implements SourceParser {
      *       {@code upstream}: its CVE and GitHub advisory IDs, in order, each once (issue #17). Distribution records
      *       name their CVE there, not in {@code aliases}. An {@code upstream} that is not an array gives none, and the
      *       record is still read.</li>
+     *   <li>Each observation keeps its entry's {@code package.ecosystem}, as {@link Observation#ecosystemOf} keeps it
+     *       (issue #16): it says which distribution and release the entry is for. An ecosystem the table cannot hold
+     *       is left out, and the entry is still read.</li>
      *   <li>A record with {@code withdrawn} gives none, and so does one without {@code affected}.</li>
      *   <li>{@code affected} is {@code {"ranges": [{"type", "events"}], "versions": [...]}}, both always present,
      *       keeping nothing else of the entry. A range needs a string {@code type} and an {@code events} array; an
@@ -133,7 +136,7 @@ public class OsvRecordParser implements SourceParser {
                 continue;
             }
             observations.add(new Observation(source, grade, id, aliases, packageKey.get(), affected(entry), false,
-                    asOf, artefactSha256, historyRef, upstream));
+                    asOf, artefactSha256, historyRef, upstream, Observation.ecosystemOf(text(pkg.get("ecosystem")))));
         }
         return observations;
     }

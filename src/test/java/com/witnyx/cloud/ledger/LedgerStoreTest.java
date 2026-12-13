@@ -313,6 +313,32 @@ class LedgerStoreTest extends DatabaseTest {
                 .containsExactly(List.of(), List.of("CVE-2098-1000010"));
     }
 
+    /**
+     * Issue #16: a row keeps its entry's ecosystem, and two entries of one record that differ only in it (Red Hat's
+     * E4S and TUS streams fix in the same version) are two rows. The same entry read again is no new row.
+     */
+    @Test
+    void theEcosystemIsStoredAndTwoEntriesThatDifferOnlyInItAreTwoRows() {
+        String id = recordId();
+        String pkg = packageKey();
+        Observation e4s = inEcosystem(id, pkg, T1, "Red Hat:rhel_e4s:8.8::baseos");
+        Observation tus = inEcosystem(id, pkg, T1, "Red Hat:rhel_tus:8.8::baseos");
+
+        assertThat(ledger.insert(documentInput(24), 24, List.of(e4s, tus))).isEqualTo(2);
+        assertThat(ledger.insert(documentInput(25), 25,
+                List.of(inEcosystem(id, pkg, T2, "Red Hat:rhel_e4s:8.8::baseos")))).isZero();
+
+        assertThat(ledger.byPackage(pkg)).extracting(StoredObservation::observation).containsExactly(e4s, tus);
+        assertThat(jdbc.sql("SELECT ecosystem FROM ledger_observations WHERE record_id = ? ORDER BY id")
+                .param(id).query(String.class).list())
+                .containsExactly("Red Hat:rhel_e4s:8.8::baseos", "Red Hat:rhel_tus:8.8::baseos");
+    }
+
+    private static Observation inEcosystem(String recordId, String packageKey, Instant asOf, String ecosystem) {
+        return new Observation("osv", Observation.OBSERVED, recordId, List.of(), packageKey,
+                Map.of("versions", List.of("1.0.0")), false, asOf, SHA_A, null, List.of(), ecosystem);
+    }
+
     private long documentInput(long systemSeq) {
         return ledger.recordInput(key(), "document", "ledger-store-test", systemSeq, null, 0);
     }
