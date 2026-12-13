@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds the production image, with the core library the pom names: a release from Maven Central (plan M9b, ruling
-# M9b-6). Run it from anywhere, on the owner's Mac. It installs no core and never touches ~/.m2's own core builds.
+# Builds the production image, with the core library the pom names: a release, from Maven Central or the Witnyx Maven
+# repository (plan M9b, ruling M9b-6). Run it from anywhere, on the owner's Mac. It installs no core and never touches
+# ~/.m2's own core builds.
 #
 # It builds only a committed tree (plan C5B1, amendment A28): a change that is not committed, or a file git does not
 # know, stops it before the build and again before the image, so the image's labels name the code it holds.
