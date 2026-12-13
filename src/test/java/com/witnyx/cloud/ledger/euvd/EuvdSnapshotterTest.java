@@ -19,6 +19,7 @@ import com.witnyx.cloud.ledger.LoopbackCveFeeds.Request;
 import com.witnyx.cloud.ledger.Manifest;
 import com.witnyx.cloud.ledger.Observation;
 import com.witnyx.cloud.ledger.StoredObservation;
+import com.witnyx.cloud.ledger.euvd.EuvdProperties.Order;
 import com.witnyx.cloud.ledger.osv.OsvProperties;
 import com.witnyx.cloud.ledger.osv.OsvSnapshotter;
 import com.witnyx.cloud.ledger.osv.OsvTargets;
@@ -54,7 +55,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The daily EUVD searches against a loopback EUVD, into the real evidence log, artefact store and ledger tables.
  * Each test puts {@code cyclonedx-small.json} in production for a new tenant, and makes CVE IDs of its own the
- * targets with an OSV run whose answers list them (ruling 20), on a day of its own.
+ * targets with an OSV run whose answers list them (ruling 20), on a day of its own. Its CVE IDs are all
+ * {@code CVE-2099-} and ten digits, so the newest is the last in text order, unless a test says otherwise.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class EuvdSnapshotterTest extends DatabaseTest {
@@ -136,8 +138,9 @@ class EuvdSnapshotterTest extends DatabaseTest {
     }
 
     /**
-     * One run: one search per CVE that the latest OSV answers name, in CVE order, as one batch entry whose items are
-     * keyed {@code <CVE>@<run start>}; each stored answer gets its {@code ledger_fetches} row.
+     * One run: one search per CVE that the latest OSV answers name, none searched before so the newest first, as one
+     * batch entry whose items are keyed {@code <CVE>@<run start>}; each stored answer gets its {@code ledger_fetches}
+     * row.
      */
     @Test
     void oneRunSearchesEuvdOnceForEachCveTheLatestOsvAnswersName() {
@@ -156,10 +159,10 @@ class EuvdSnapshotterTest extends DatabaseTest {
         Manifest manifest = manifest(entry);
         assertThat(manifest.source()).isEqualTo("euvd");
         assertThat(manifest.items()).extracting(Manifest.Item::key)
-                .containsExactly(cves.get(0) + "@" + runStart, cves.get(1) + "@" + runStart);
+                .containsExactly(cves.get(1) + "@" + runStart, cves.get(0) + "@" + runStart);
         assertThat(manifest.items()).extracting(Manifest.Item::url).containsExactly(
-                feeds.base() + "/api/search?text=" + cves.get(0) + "&size=100",
-                feeds.base() + "/api/search?text=" + cves.get(1) + "&size=100");
+                feeds.base() + "/api/search?text=" + cves.get(1) + "&size=100",
+                feeds.base() + "/api/search?text=" + cves.get(0) + "&size=100");
         assertThat(manifest.items()).allSatisfy(item -> {
             assertThat(item.method()).isEqualTo("GET");
             assertThat(item.at()).isNull();
@@ -167,8 +170,8 @@ class EuvdSnapshotterTest extends DatabaseTest {
             assertThat(recorder.fetchedSha256("euvd", item.key())).contains(item.sha256());
         });
         assertThat(feeds.requests("/api/search")).containsExactly(
-                new Request("/api/search", "text=" + cves.get(0) + "&size=100", "application/json", null),
-                new Request("/api/search", "text=" + cves.get(1) + "&size=100", "application/json", null));
+                new Request("/api/search", "text=" + cves.get(1) + "&size=100", "application/json", null),
+                new Request("/api/search", "text=" + cves.get(0) + "&size=100", "application/json", null));
     }
 
     /** EUVD is searched every day: the keys hold the run's start, so two days' answers both keep their rows. */
@@ -193,17 +196,143 @@ class EuvdSnapshotterTest extends DatabaseTest {
         assertThat(feeds.requests("/api/search")).hasSize(2);
     }
 
-    /** The list is kept small (spec section 6.3): the first max-cves CVEs in order, the rest left out. */
+    /**
+     * The list is kept small (spec section 6.3): at most max-cves CVEs, the rest left for a later run. None was
+     * searched before, so the newest go first: their EUVD date matters most for known-when.
+     */
     @Test
-    void atMostMaxCvesAreSearchedPerRun(CapturedOutput output) {
+    void atMostMaxCvesAreSearchedPerRunTheNewestFirst(CapturedOutput output) {
         List<String> cves = sorted(cve(), cve(), cve());
         listedByOsv(cves);
 
         snapshotter(Duration.ZERO, 2).snapshot();
 
-        assertThat(feeds.requests("/api/search")).extracting(Request::query).containsExactly(
-                "text=" + cves.get(0) + "&size=100", "text=" + cves.get(1) + "&size=100");
+        assertThat(queries()).containsExactly(query(cves.get(2)), query(cves.get(1)));
         assertThat(output).contains("ledger: euvd reached max-cves (2); CVEs not searched in this run: 1");
+    }
+
+    /**
+     * Issue #18: each run takes the CVEs searched longest ago, the ones never searched first, so past max-cves every
+     * CVE is still searched within a bounded number of days (here 2: 3 CVEs, 2 a day). Ties go to the newest.
+     */
+    @Test
+    void eachRunSearchesTheCvesSearchedLongestAgoFirst() {
+        List<String> cves = sorted(cve(), cve(), cve());
+        listedByOsv(cves);
+        snapshotter(Duration.ZERO, 2).snapshot();
+        assertThat(queries()).containsExactly(query(cves.get(2)), query(cves.get(1)));
+
+        clock.advance(Duration.ofDays(1));
+        snapshotter(Duration.ZERO, 2).snapshot();
+        assertThat(queries().subList(2, 4)).containsExactly(query(cves.get(0)), query(cves.get(2)));
+
+        clock.advance(Duration.ofDays(1));
+        snapshotter(Duration.ZERO, 2).snapshot();
+        assertThat(queries().subList(4, 6)).containsExactly(query(cves.get(1)), query(cves.get(2)));
+    }
+
+    /** A failed search stores nothing, so the CVE counts as not searched and is asked for first the next day. */
+    @Test
+    void aCveWhoseSearchFailedIsAskedForFirstTheNextDay() {
+        List<String> cves = sorted(cve(), cve(), cve());
+        listedByOsv(cves);
+        feeds.euvd(cves.get(2), Reply.of(404, "{}"));
+        snapshotter(Duration.ZERO, 2).snapshot();
+        assertThat(queries()).containsExactly(query(cves.get(2)), query(cves.get(1)));
+
+        clock.advance(Duration.ofDays(1));
+        snapshotter(Duration.ZERO, 2).snapshot();
+
+        assertThat(queries().subList(2, 4)).containsExactly(query(cves.get(2)), query(cves.get(0)));
+    }
+
+    /**
+     * {@code newest-first} orders by year, then by number, both as numbers: {@code CVE-2098-1000000000} is newer
+     * than {@code CVE-2098-999999999}, which text order puts after it, and both are newer than any of 2097.
+     */
+    @Test
+    void newestFirstComparesTheYearThenTheNumberAsNumbers(CapturedOutput output) {
+        String older = "CVE-2097-" + ThreadLocalRandom.current().nextLong(9_000_000_000L, 10_000_000_000L);
+        String nineDigits = "CVE-2098-" + ThreadLocalRandom.current().nextLong(900_000_000L, 1_000_000_000L);
+        String tenDigits = "CVE-2098-" + ThreadLocalRandom.current().nextLong(1_000_000_000L, 2_000_000_000L);
+        listedByOsv(sorted(older, nineDigits, tenDigits));
+
+        snapshotter(Duration.ZERO, 2, Order.NEWEST_FIRST, Duration.ofDays(1)).snapshot();
+
+        assertThat(queries()).containsExactly(query(tenDigits), query(nineDigits));
+        assertThat(output).contains("ledger: euvd reached max-cves (2); CVEs not searched in this run: 1");
+    }
+
+    /** {@code newest-first} keeps that order whatever was searched before: past max-cves, the oldest wait. */
+    @Test
+    void newestFirstIgnoresWhenACveWasLastSearched() {
+        List<String> cves = sorted(cve(), cve(), cve());
+        listedByOsv(cves);
+        snapshotter(Duration.ZERO, 2, Order.NEWEST_FIRST, Duration.ofDays(1)).snapshot();
+
+        clock.advance(Duration.ofDays(1));
+        snapshotter(Duration.ZERO, 2, Order.NEWEST_FIRST, Duration.ofDays(1)).snapshot();
+
+        assertThat(queries()).containsExactly(query(cves.get(2)), query(cves.get(1)),
+                query(cves.get(2)), query(cves.get(1)));
+    }
+
+    /**
+     * {@code search-again-after}: a CVE searched less than that many days ago (by the UTC day of the run that
+     * searched it) is left out, and searched again on the day it is due. A run with nothing due fetches and records
+     * nothing, and says so with counts only.
+     */
+    @Test
+    void searchAgainAfterLeavesACveOutUntilItsDaysHavePassed(CapturedOutput output) {
+        String cve = cve();
+        listedByOsv(List.of(cve));
+        snapshotter(Duration.ZERO, 2000, Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(7)).snapshot();
+        assertThat(queries()).containsExactly(query(cve));
+
+        clock.advance(Duration.ofDays(6));
+        long headBefore = headSeq();
+        snapshotter(Duration.ZERO, 2000, Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(7)).snapshot();
+        assertThat(queries()).hasSize(1);
+        assertThat(headSeq()).isEqualTo(headBefore);
+        assertThat(output).contains("ledger: euvd left out 1 CVEs that are not due again yet "
+                        + "(search-again-after: 7 days)")
+                .contains("ledger: euvd has no CVE due for a search; nothing fetched")
+                .doesNotContain(cve);
+
+        clock.advance(Duration.ofDays(1));
+        snapshotter(Duration.ZERO, 2000, Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(7)).snapshot();
+        assertThat(queries()).containsExactly(query(cve), query(cve));
+    }
+
+    /** With the default, one day, a second run on the same UTC day searches nothing again. */
+    @Test
+    void aSecondRunOnTheSameDaySearchesNothingAgain(CapturedOutput output) {
+        String cve = cve();
+        listedByOsv(List.of(cve));
+        snapshotter(Duration.ZERO, 2000).snapshot();
+
+        clock.advance(Duration.ofHours(3));
+        snapshotter(Duration.ZERO, 2000).snapshot();
+
+        assertThat(queries()).containsExactly(query(cve));
+        assertThat(output).contains("ledger: euvd left out 1 CVEs that are not due again yet "
+                + "(search-again-after: 1 day)");
+    }
+
+    /**
+     * A search recorded for a later day than the run's (the clock was set back) does not say when the CVE is due, so
+     * the CVE is searched: as every run did before issue #18.
+     */
+    @Test
+    void aCveLastSearchedOnALaterDayIsSearchedAgain() {
+        String cve = cve();
+        listedByOsv(List.of(cve));
+        snapshotter(Duration.ZERO, 2000, Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(7)).snapshot();
+
+        clock.advance(Duration.ofDays(-3));
+        snapshotter(Duration.ZERO, 2000, Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(7)).snapshot();
+
+        assertThat(queries()).containsExactly(query(cve), query(cve));
     }
 
     @Test
@@ -224,7 +353,7 @@ class EuvdSnapshotterTest extends DatabaseTest {
     void aSearchAnsweredWithAServerErrorIsTriedAgainThenRecordedAsFailed(CapturedOutput output) {
         List<String> cves = sorted(cve(), cve());
         listedByOsv(cves);
-        feeds.euvd(cves.get(0), Reply.of(503, SECRET));
+        feeds.euvd(cves.get(1), Reply.of(503, SECRET)); // the newest, asked first
         sleeper.clear();
 
         snapshotter(Duration.ZERO, 2000).snapshot();
@@ -247,8 +376,8 @@ class EuvdSnapshotterTest extends DatabaseTest {
         listedByOsv(List.of(cve()));
         long headBefore = headSeq();
 
-        new EuvdSnapshotter(new EuvdProperties(false, feeds.base(), Duration.ZERO, 2000, 1_000_000), targets,
-                recorder, clock).snapshot();
+        new EuvdSnapshotter(new EuvdProperties(false, feeds.base(), Duration.ZERO, 2000, 1_000_000,
+                Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(1)), targets, recorder, jdbc, clock).snapshot();
 
         assertThat(feeds.requests("/api/search")).isEmpty();
         assertThat(headSeq()).isEqualTo(headBefore);
@@ -426,8 +555,21 @@ class EuvdSnapshotterTest extends DatabaseTest {
     }
 
     private EuvdSnapshotter snapshotter(Duration interval, int maxCves) {
-        return new EuvdSnapshotter(new EuvdProperties(true, feeds.base(), interval, maxCves, 1_000_000), targets,
-                recorder, clock);
+        return snapshotter(interval, maxCves, Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(1));
+    }
+
+    private EuvdSnapshotter snapshotter(Duration interval, int maxCves, Order order, Duration searchAgainAfter) {
+        return new EuvdSnapshotter(new EuvdProperties(true, feeds.base(), interval, maxCves, 1_000_000, order,
+                searchAgainAfter), targets, recorder, jdbc, clock);
+    }
+
+    /** The first page's query of every search so far, in the order they were asked. */
+    private List<String> queries() {
+        return feeds.requests("/api/search").stream().map(Request::query).toList();
+    }
+
+    private static String query(String cve) {
+        return "text=" + cve + "&size=100";
     }
 
     private static List<String> sorted(String... cves) {

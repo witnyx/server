@@ -463,6 +463,10 @@ Two optional keys shorten this. Put each into `deploy/.env` with an editor, then
 - `WITNYX_GITHUB_TOKEN`: a fine-grained personal access token with read-only access to public repositories, and no permissions (GitHub: Settings, Developer settings, Personal access tokens, Fine-grained tokens). It raises GitHub's limit from 60 to 5,000 requests an hour. Raise `witnyx.ledger.github.max-requests` with it, for example to 2000. Fine-grained tokens expire: renew it before the date GitHub shows.
 - `WITNYX_NVD_API_KEY`: an NVD API key, from NVD's page `https://nvd.nist.gov/developers/request-an-api-key`. NVD is then asked every 0.7 seconds.
 
+EUVD is asked about at most 2,000 CVEs a day (`witnyx.ledger.euvd.max-cves`), 2 seconds apart: about 67 minutes. SBOMs with many operating system packages can lead to more. Each day then takes the CVEs asked about longest ago, those never asked about first, so every CVE is asked about at least once in as many days as it takes to ask about them all, 2,000 a day. Two settings change this. Set them before the first start if you can, or later with a restart; both are commented in `deploy/config/application.yml.example`:
+- `witnyx.ledger.euvd.order`: `least-recently-searched` (the default, as above) or `newest-first`, the newest CVEs first every day. With `newest-first`, past `max-cves` the oldest CVEs wait.
+- `witnyx.ledger.euvd.search-again-after`: how long before a CVE is asked about again, in whole days. `P1D`, the default, is every day. `P7D` makes about a seventh of the requests, but a change to EUVD's record can then be seen up to 7 days late.
+
 ## The log lines you will see
 
 Read a day of the app's log with `docker compose --env-file deploy/.env logs --since 24h app`. Lines you will meet:
@@ -473,6 +477,7 @@ Read a day of the app's log with `docker compose --env-file deploy/.env logs --s
 - `ledger: no GitHub token (WITNYX_GITHUB_TOKEN); the history imports stay under GitHub's 60 requests an hour and take days` (INFO, at start).
 - `ledger: no NVD API key (WITNYX_NVD_API_KEY); NVD is asked once every 6.5 seconds` (INFO, at start).
 - `archiver: <source> snapshot recorded as system entry <n> (<bytes> bytes, <validation>, <n> attempt(s))` (INFO): a snapshot of ENISA's or CISA's list, at start and every six hours. `<validation>` is `ok`, or `invalid: <reason>` when the source sent something unexpected; its bytes are stored either way.
+- `ledger: euvd reached max-cves (<n>); CVEs not searched in this run: <n>` (WARN): more CVEs were due than EUVD's daily `max-cves`, and the rest wait for a later day. See [The first days](#the-first-days).
 - `ledger: <source> batch recorded as system entry <n> (<items> items, <stored> stored, <failed> failed, <ok or partial>)` (INFO): one source's daily run. `partial` means some items failed; the others are used.
 - `ledger: built system entries <a> to <b>: <m> new observations` (INFO): the hourly build of what the sources said.
 - `anchor: anchor <id> covers <n> chains; provider <name>, qualified <true or false>` (INFO): an hourly anchor.
