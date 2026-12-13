@@ -273,7 +273,7 @@ The build and the snapshot run share one lock, so they never run at the same tim
 
 What each snapshot source asks for (rulings 18, 20 to 24). A run with nothing to ask records nothing:
 - `osv`: every versioned package URL of each service's latest deploy in a production environment. Nothing until a service has one.
-- `euvd`: every CVE of the OSV records in the latest OSV answers, every day.
+- `euvd`: the CVEs of the OSV records in the latest OSV answers that are due, at most `max-cves` a day. A CVE is due once `search-again-after` has passed since it was last searched (every day by default), and `order` says which go first (by default those searched longest ago; issue #18).
 - `nvd`: each of those CVEs once.
 - `ghsa-history`: each GitHub advisory of those OSV records, once per OSV `modified` value.
 - `kev-history`: the commits of CISA's catalog file in `cisagov/kev-data`, every day, and each version of the file not fetched before.

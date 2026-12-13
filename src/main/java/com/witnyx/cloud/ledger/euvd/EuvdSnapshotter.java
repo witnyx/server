@@ -8,17 +8,27 @@ import com.witnyx.cloud.ledger.BatchRun;
 import com.witnyx.cloud.ledger.LedgerJson;
 import com.witnyx.cloud.ledger.LedgerRejectedException;
 import com.witnyx.cloud.ledger.LedgerSnapshotter;
+import com.witnyx.cloud.ledger.euvd.EuvdProperties.Order;
 import com.witnyx.cloud.ledger.osv.OsvTargets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.SqlTypeValue;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
+import java.math.BigInteger;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,7 +40,10 @@ import java.util.Set;
  * The daily EUVD searches (spec section 6.3, rulings 17, 20 and 21): EUVD's record of each CVE that the latest OSV
  * answers name, stored as one batch run of source {@code euvd} on the system chain.
  * <p>
- * The targets are {@link OsvTargets#cveIds()} in ID order, at most {@code max-cves}. Each is one item,
+ * The targets are {@link OsvTargets#cveIds()}. A run searches those that are due, at most {@code max-cves}, in
+ * {@code order} ({@link EuvdProperties}, issue #18): a target is due when no search of it was stored, or when
+ * {@code search-again-after} days have passed since the UTC day of the run that last stored one, as its key says,
+ * or when that day is later than this run's (the clock was set back). Each search is one item,
  * {@code GET <base>/api/search?text=<CVE>&size=100}, keyed {@code <CVE>@<run start>}: the run's start from the
  * clock, in UTC with milliseconds. EUVD is searched every day, and {@code ledger_fetches} keeps only the first row of
  * a key, so the run's start keeps each day's answer apart. EUVD's text search also finds records that only mention
@@ -72,15 +85,34 @@ public class EuvdSnapshotter implements LedgerSnapshotter {
     private static final DateTimeFormatter RUN_START =
             DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
 
+    /** By year, then by number, both as numbers, the newest first: {@code CVE-2025-10000} before CVE-2025-9999. */
+    static final Comparator<String> NEWEST_FIRST = Comparator.<String, Integer>comparing(cve -> year(cve))
+            .thenComparing(cve -> new BigInteger(cve.substring(cve.indexOf('-', 4) + 1)))
+            .reversed();
+
+    /**
+     * The last stored search of each CVE: the largest run start of its first page's keys, {@code <CVE>@<run start>}.
+     * Pages' keys ({@code <CVE>:p<n>@...}) do not match a CVE ID. The run starts have one width, so their largest in
+     * byte order is the latest.
+     */
+    private static final String LAST_SEARCHED = """
+            SELECT split_part(item_key, '@', 1) AS cve, max(split_part(item_key, '@', 2) COLLATE "C") AS run_start
+            FROM ledger_fetches
+            WHERE source = ? AND split_part(item_key, '@', 1) = ANY (?)
+            GROUP BY split_part(item_key, '@', 1)""";
+
     private final EuvdProperties euvd;
     private final OsvTargets targets;
     private final BatchRecorder recorder;
+    private final JdbcClient jdbc;
     private final Clock clock;
 
-    public EuvdSnapshotter(EuvdProperties euvd, OsvTargets targets, BatchRecorder recorder, Clock clock) {
+    public EuvdSnapshotter(EuvdProperties euvd, OsvTargets targets, BatchRecorder recorder, JdbcClient jdbc,
+                           Clock clock) {
         this.euvd = Objects.requireNonNull(euvd, "euvd");
         this.targets = Objects.requireNonNull(targets, "targets");
         this.recorder = Objects.requireNonNull(recorder, "recorder");
+        this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -107,14 +139,32 @@ public class EuvdSnapshotter implements LedgerSnapshotter {
         }
         List<String> cves = targets.cveIds().stream()
                 .filter(cve -> Identifiers.CVE.matcher(cve).matches())
-                .sorted()
                 .toList();
         if (cves.isEmpty()) {
             LOG.info("ledger: euvd has no CVE to search for; nothing fetched");
             return;
         }
-        List<String> chosen = cves.subList(0, Math.min(cves.size(), euvd.maxCves()));
-        String runStart = RUN_START.format(clock.instant());
+        Instant start = clock.instant();
+        LocalDate today = LocalDate.ofInstant(start, ZoneOffset.UTC);
+        long days = euvd.searchAgainAfter().toDays();
+        Map<String, LocalDate> last = lastSearched(cves, today);
+        Comparator<String> order = euvd.order() == Order.NEWEST_FIRST ? NEWEST_FIRST
+                : Comparator.<String, LocalDate>comparing(last::get, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(NEWEST_FIRST);
+        List<String> due = cves.stream()
+                .filter(cve -> !last.containsKey(cve) || !last.get(cve).plusDays(days).isAfter(today))
+                .sorted(order)
+                .toList();
+        if (due.size() < cves.size()) {
+            LOG.info("ledger: euvd left out {} CVEs that are not due again yet (search-again-after: {})",
+                    cves.size() - due.size(), days == 1 ? "1 day" : days + " days");
+        }
+        if (due.isEmpty()) {
+            LOG.info("ledger: euvd has no CVE due for a search; nothing fetched");
+            return;
+        }
+        List<String> chosen = due.subList(0, Math.min(due.size(), euvd.maxCves()));
+        String runStart = RUN_START.format(start);
         BatchRun run = recorder.start(SOURCE, euvd.base(),
                 new BatchRecorder.BatchOptions(JSON, euvd.maxBytes(), ATTEMPTS, RETRY_DELAY, euvd.interval()));
         int failed = 0;
@@ -148,10 +198,47 @@ public class EuvdSnapshotter implements LedgerSnapshotter {
             LOG.warn("ledger: euvd stopped after {} failed items in a row; CVEs not searched in this run: {}",
                     BatchRun.MAX_FAILED_IN_A_ROW, notSearched);
         }
-        if (cves.size() > chosen.size()) {
+        if (due.size() > chosen.size()) {
             LOG.warn("ledger: euvd reached max-cves ({}); CVEs not searched in this run: {}",
-                    euvd.maxCves(), cves.size() - chosen.size());
+                    euvd.maxCves(), due.size() - chosen.size());
         }
+    }
+
+    /**
+     * The UTC day of the run that last stored a search of each of the CVEs, for those with one on or before
+     * {@code today}. A day after it (the clock was set back) says nothing of when the CVE is due, so it is left out,
+     * as is a key whose run start does not read as one.
+     */
+    private Map<String, LocalDate> lastSearched(List<String> cves, LocalDate today) {
+        Object[] ids = cves.toArray();
+        Map<String, LocalDate> last = new HashMap<>();
+        jdbc.sql(LAST_SEARCHED)
+                .param(SOURCE)
+                .param((SqlTypeValue) (ps, index, sqlType, typeName) ->
+                        ps.setArray(index, ps.getConnection().createArrayOf("text", ids)))
+                .query((RowCallbackHandler) rs -> {
+                    LocalDate day = day(rs.getString("run_start"));
+                    if (day != null && !day.isAfter(today)) {
+                        last.put(rs.getString("cve"), day);
+                    }
+                });
+        return last;
+    }
+
+    /** The UTC day of a run start as {@link #RUN_START} writes it, or null when it does not read as one. */
+    private static LocalDate day(String runStart) {
+        if (runStart == null) {
+            return null;
+        }
+        try {
+            return LocalDate.ofInstant(Instant.from(RUN_START.parse(runStart)), ZoneOffset.UTC);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static int year(String cve) {
+        return Integer.parseInt(cve.substring(4, cve.indexOf('-', 4)));
     }
 
     /** The outcome of one CVE's search: its failed items, and whether fewer records were read than EUVD counts. */

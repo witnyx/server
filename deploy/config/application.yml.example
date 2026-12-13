@@ -44,6 +44,12 @@ witnyx:
   #   euvd:
   #     enabled: true
   #     max-cves: 2000
+  #     # Which CVEs a run looks up first when more than max-cves are due: least-recently-searched (every CVE is
+  #     # looked up at least once every CVEs / max-cves days) or newest-first (past max-cves, the oldest wait).
+  #     order: least-recently-searched
+  #     # How long before a CVE is looked up again, in whole days: P1D is every day. P7D makes about a seventh of
+  #     # the requests, but a change to EUVD's record can then be seen up to 7 days late.
+  #     search-again-after: P1D
   #   nvd:
   #     enabled: true
   #     max-cves: 500

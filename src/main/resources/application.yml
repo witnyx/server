@@ -309,9 +309,13 @@ witnyx:
         max-advisories: 200
         # 4 MiB, for each commits page and each version of an advisory file
         max-bytes: 4194304
-    # EUVD (rulings 20 and 21): once a day, every CVE ID that the latest OSV answers name, as a listed ID or an
-    # alias, is searched for in EUVD, interval apart and at most max-cves per run, in ID order. The list is kept
-    # small because EUVD's API is slow for bulk use (spec section 6.3).
+    # EUVD (rulings 20 and 21): once a day, the CVE IDs that the latest OSV answers name, as a listed ID or an
+    # alias, are searched for in EUVD, interval apart and at most max-cves per run. The list is kept small because
+    # EUVD's API is slow for bulk use (spec section 6.3). A CVE is due once search-again-after (whole days, at
+    # least P1D) has passed since the day it was last searched, and a run takes the due ones in order (issue #18):
+    # least-recently-searched (never searched first, then the earliest; every CVE is searched at least once every
+    # CVEs / max-cves days) or newest-first (past max-cves, the oldest wait). A longer search-again-after makes
+    # fewer requests, but a change to EUVD's record can be seen that many days late.
     euvd:
       enabled: true
       base: https://euvdservices.enisa.europa.eu
@@ -319,6 +323,8 @@ witnyx:
       max-cves: 2000
       # 4 MiB, for each answer (a search answer is about 5 KB)
       max-bytes: 4194304
+      order: least-recently-searched
+      search-again-after: P1D
     # NVD (ruling 22): each of those CVE IDs is looked up once a day until NVD has published it (until the ledger
     # holds an nvd observation of it): its record for the publication date and its change history for the dossier,
     # at most max-cves CVEs per run, in ID order. NVD allows 5 requests per rolling 30 s without an API key and 50
@@ -334,8 +340,9 @@ witnyx:
       # 8 MiB, for each record and each history
       max-bytes: 8388608
   # The radar (plan C3, rulings 1, 3 and 8): for each tenant, the production deploys recorded since the last run close
-  # the findings they fixed or removed (or that no longer apply), each service's latest production deploy is matched against the ledger, and
-  # then the alert emails go out (while witnyx.alerts.enabled is true). Production environments are the ledger's.
+  # the findings they fixed or removed (or that no longer apply), each service's latest production deploy is matched
+  # against the ledger, and then the alert emails go out (while witnyx.alerts.enabled is true). Production
+  # environments are the ledger's.
   radar:
     enabled: true
     # Hourly at five to: after the ledger build at twenty to, so each run sees the observations that build added, and

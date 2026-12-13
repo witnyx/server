@@ -432,8 +432,9 @@ class NvdSnapshotterTest extends DatabaseTest {
         feeds.nvdCve(LOG4SHELL, new Reply(503, new byte[0]), new Reply(200, nvdRecord));
         feeds.nvdHistory(LOG4SHELL,
                 new Reply(200, LoopbackCveFeeds.resource("/ledger/nvd/cvehistory-CVE-2021-44228.json")));
-        new EuvdSnapshotter(new EuvdProperties(true, feeds.base(), Duration.ZERO, 2000, 1_000_000), targets,
-                recorder, clock).snapshot();
+        new EuvdSnapshotter(new EuvdProperties(true, feeds.base(), Duration.ZERO, 2000, 1_000_000,
+                EuvdProperties.Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(1)), targets, recorder, jdbc, clock)
+                .snapshot();
         EvidenceEntry euvdEntry = evidence.head(systemChain).orElseThrow();
         snapshotter("", 500).snapshot();
         EvidenceEntry nvdEntry = evidence.head(systemChain).orElseThrow();

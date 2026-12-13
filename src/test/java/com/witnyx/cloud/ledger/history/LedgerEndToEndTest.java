@@ -201,7 +201,8 @@ class LedgerEndToEndTest extends DatabaseTest {
         OsvSnapshotter osv = new OsvSnapshotter(new OsvProperties(true, feeds.base(), 1000, 10, 20000, 1_000_000),
                 ledgerProperties, production, recorder, clock);
         EuvdSnapshotter euvd = new EuvdSnapshotter(new EuvdProperties(true, feeds.base(), Duration.ZERO, 2000,
-                1_000_000), targets, recorder, clock);
+                1_000_000, EuvdProperties.Order.LEAST_RECENTLY_SEARCHED, Duration.ofDays(1)), targets, recorder, jdbc,
+                clock);
         NvdSnapshotter nvd = new NvdSnapshotter(new NvdProperties(true, feeds.base(), "", Duration.ZERO,
                 Duration.ZERO, 500, 1_000_000), targets, ledger, recorder, clock);
         KevHistoryImporter kev = new KevHistoryImporter(new GithubProperties(github.apiBase(), github.rawBase(), "",
