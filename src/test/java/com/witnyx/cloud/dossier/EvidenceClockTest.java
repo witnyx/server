@@ -100,6 +100,18 @@ class EvidenceClockTest {
         assertThat(clock.fixMeasuredFrom()).isEqualTo(ClockRecord.FROM_OPENED);
     }
 
+    /** A {@code not_applicable} close keeps its time but is not a fix: no time to fix (issue #16). */
+    @Test
+    void aNotApplicableCloseMeasuresNoTimeToFix() {
+        CloseRecord closed = new CloseRecord(entry(900, at(90)), "not_applicable", UUID.randomUUID(), at(90));
+
+        ClockRecord clock = EvidenceClock.of(OPENED, List.of(), null, closed);
+
+        assertThat(clock.closed()).isEqualTo(at(90));
+        assertThat(clock.timeToFix()).isNull();
+        assertThat(clock.fixMeasuredFrom()).isNull();
+    }
+
     @Test
     void theOpeningIsCutToMillisecondsBeforeTheDurationsAreMeasured() {
         Instant opened = Instant.parse("2026-11-10T08:00:00.123999999Z");

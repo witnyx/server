@@ -7,6 +7,11 @@
 const TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}(?:\.\d+)?Z$/;
 const DURATION = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$/;
 
+/** A finding's `state` in words: `not_applicable` becomes `not applicable`; the others are words already. */
+export function formatState(state: string): string {
+  return state.replaceAll("_", " ");
+}
+
 /** `2026-11-18T09:05:07.123Z` becomes `2026-11-18 09:05 UTC`. */
 export function formatTime(time: string): string {
   const match = TIME.exec(time);

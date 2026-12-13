@@ -39,7 +39,7 @@ class SummaryTextTest {
     private static final Instant MADE_AT = Instant.parse("2026-12-01T06:05:12.345Z");
     private static final URI WEB_APP = URI.create("https://app.example.com/");
     private static final URI PRIVACY = URI.create("https://app.example.com/legal/privacy");
-    private static final Findings NO_FINDINGS = new Findings(0, 0, 0, 0, 0, 0);
+    private static final Findings NO_FINDINGS = new Findings(0, 0, 0, 0, 0, 0, 0);
     private static final Response NO_RESPONSE = new Response(0, 0, null, 0, 0, 0);
 
     private static final MonthlySummary SUMMARY = new MonthlySummary(TENANT, "Acme Widgets Ltd", NOVEMBER, FROM, TO,
@@ -47,7 +47,7 @@ class SummaryTextTest {
             List.of(count(BILLING, "billing", "production", 1), count(SHOP, "shop-api", "production", 12),
                     count(SHOP, "shop-api", "staging", 3)),
             List.of(count(SHOP, "shop-api", "production", 2)),
-            new Findings(4, 2, 1, 1, 5, 1),
+            new Findings(4, 2, 1, 1, 1, 5, 1),
             new Response(6, 3, Duration.ofDays(2).plusHours(4).plusMinutes(10).plusSeconds(59), 3, 2, 1),
             List.of(count(SHOP, "shop-api", "production", 2)),
             List.of(new Place(BILLING, "billing", "production-eu"), new Place(SHOP, "shop-api", "production-eu")),
@@ -95,12 +95,15 @@ class SummaryTextTest {
                 Opened: 4
                 Closed as fixed: 2
                 Closed as removed: 1
+                Closed as not applicable: 1
                 Marked not affected: 1
                 Open at the end of the period: 5, of which 1 known exploited
                 Each number counts findings. A finding is closed when the deploy that closed
-                it was recorded. Known exploited: the finding was opened as exploited, or
-                cisa-kev or enisa-kev listed it as exploited before the end of the period,
-                as the ledger stood when the summary was made.
+                it was recorded. Not applicable: that deploy still ran the version the
+                finding was opened on, which the ledger no longer read as affected. Known
+                exploited: the finding was opened as exploited, or cisa-kev or enisa-kev
+                listed it as exploited before the end of the period, as the ledger stood
+                when the summary was made.
 
                 Response
                 Alert emails accepted by the mail server: 6
@@ -108,7 +111,8 @@ class SummaryTextTest {
                 Median time to fix: 2 d 4 h 10 min, from 3 findings closed
                 The time to fix runs from the first accepted alert email (2 findings), or
                 from the opening when no alert email was accepted (1 finding), to the deploy
-                that closed the finding. Findings marked not affected are left out.
+                that closed the finding. Findings marked not affected, and those closed as
+                not applicable, are left out.
 
                 Failed uploads your CI reported: 2
                   shop-api, production: 2
@@ -197,7 +201,7 @@ class SummaryTextTest {
     @Test
     void whenEachFindingClosedWasMarkedNotAffectedTheTextSaysSo() {
         MonthlySummary summary = new MonthlySummary(TENANT, "Acme", NOVEMBER, FROM, TO, MADE_AT, List.of(),
-                List.of(), new Findings(0, 1, 2, 0, 0, 0), NO_RESPONSE, List.of(), List.of(), List.of());
+                List.of(), new Findings(0, 1, 2, 0, 0, 0, 0), NO_RESPONSE, List.of(), List.of(), List.of());
 
         String body = SummaryText.body(summary, null, null);
 
@@ -207,6 +211,17 @@ class SummaryTextTest {
                 .contains("\nMedian time to fix: no finding was closed in September 2026\n");
         assertThat(body).doesNotContain("this month");
         assertThat(SummaryText.body(SUMMARY, WEB_APP, PRIVACY)).doesNotContain("this month");
+    }
+
+    /** A finding closed as not applicable was never fixed, so it leaves no time to fix either (issue #16). */
+    @Test
+    void whenEachFindingClosedWasMarkedNotAffectedOrNotApplicableTheTextSaysSo() {
+        MonthlySummary summary = new MonthlySummary(TENANT, "Acme", NOVEMBER, FROM, TO, MADE_AT, List.of(),
+                List.of(), new Findings(0, 0, 0, 2, 0, 0, 0), NO_RESPONSE, List.of(), List.of(), List.of());
+
+        assertThat(SummaryText.body(summary, null, null)).contains("\nClosed as not applicable: 2\n")
+                .contains("\nMedian time to fix: none, as each finding closed was marked not affected or\n"
+                        + "  closed as not applicable\n");
     }
 
     /** Ruling 6: whole minutes, rounded down. */

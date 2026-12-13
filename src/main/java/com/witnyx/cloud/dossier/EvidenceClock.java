@@ -1,6 +1,7 @@
 package com.witnyx.cloud.dossier;
 
 import com.witnyx.cloud.alert.Delivery;
+import com.witnyx.cloud.evidence.EvidenceType;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -20,12 +21,13 @@ import java.util.Objects;
  * </ul>
  * The time to acknowledge runs from the first accepted alert, so it is null without one. The time to fix runs from
  * the first accepted alert or, when no alert was accepted, from the opening, and says which; both are null while
- * the finding is open. A duration is never negative: an end before its start gives zero, and the times themselves
- * stay as they are.
+ * the finding is open, and for a {@code not_applicable} close, which is not a fix (issue #16). A duration is never
+ * negative: an end before its start gives zero, and the times themselves stay as they are.
  */
 public final class EvidenceClock {
 
     private static final String ACCEPTED = Delivery.ACCEPTED.wireName();
+    private static final String NOT_APPLICABLE = EvidenceType.NOT_APPLICABLE.wireName();
 
     private EvidenceClock() {
     }
@@ -52,9 +54,10 @@ public final class EvidenceClock {
         Instant closedAt = closed == null ? null : closed.at();
         Duration timeToAcknowledge = firstAcceptedAlert == null || acknowledgedAt == null
                 ? null : between(firstAcceptedAlert, acknowledgedAt);
-        Duration timeToFix = closedAt == null
+        boolean fixed = closed != null && !NOT_APPLICABLE.equals(closed.as());
+        Duration timeToFix = !fixed
                 ? null : between(firstAcceptedAlert != null ? firstAcceptedAlert : start, closedAt);
-        String fixMeasuredFrom = closedAt == null
+        String fixMeasuredFrom = !fixed
                 ? null : firstAcceptedAlert != null ? ClockRecord.FROM_ALERT : ClockRecord.FROM_OPENED;
         return new ClockRecord(start, firstAcceptedAlert, acknowledgedAt, closedAt, timeToAcknowledge, timeToFix,
                 fixMeasuredFrom);

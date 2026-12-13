@@ -23,7 +23,7 @@ import java.util.function.Supplier;
  * {@link TenantDirectory#tenantIds()}, in that order:
  * <ol>
  *   <li>{@link Remediation#processTenant}: the production deploys recorded since the last run close the findings
- *       they fixed or removed;</li>
+ *       they fixed or removed, or that no longer apply to the version they run;</li>
  *   <li>{@link Radar#matchTenant}: each service's latest production deploy is matched against the ledger, and
  *       findings open;</li>
  *   <li>{@link AlertDispatcher#dispatchTenant}: the alert emails, none while alerts are off.</li>
@@ -99,14 +99,14 @@ public class RadarJob {
             }
             totals.add(runTenant(tenant));
         }
-        LOG.info("radar: {} tenants ({} steps failed); remediation: {} deploys, {} fixed, {} removed; "
-                        + "matching: {} deploys, {} components, {} skipped, {} opened, {} not affected, "
-                        + "{} newly exploited; alerts: {} emails, {} accepted, {} refused, {} failed, "
-                        + "{} findings waiting",
+        LOG.info("radar: {} tenants ({} steps failed); remediation: {} deploys, {} fixed, {} removed, "
+                        + "{} not applicable; matching: {} deploys, {} components, {} skipped, {} opened, "
+                        + "{} not affected, {} newly exploited; alerts: {} emails, {} accepted, {} refused, "
+                        + "{} failed, {} findings waiting",
                 totals.tenants, totals.failedSteps, totals.remediatedDeploys, totals.fixed, totals.removed,
-                totals.matchedDeploys, totals.components, totals.skipped, totals.opened, totals.notAffected,
-                totals.newlyExploited, totals.emails, totals.accepted, totals.refused, totals.emailsFailed,
-                totals.waiting);
+                totals.notApplicable, totals.matchedDeploys, totals.components, totals.skipped, totals.opened,
+                totals.notAffected, totals.newlyExploited, totals.emails, totals.accepted, totals.refused,
+                totals.emailsFailed, totals.waiting);
     }
 
     /**
@@ -148,6 +148,7 @@ public class RadarJob {
         int remediatedDeploys;
         int fixed;
         int removed;
+        int notApplicable;
         int matchedDeploys;
         int components;
         int skipped;
@@ -167,6 +168,7 @@ public class RadarJob {
                 remediatedDeploys += run.remediation().deploys();
                 fixed += run.remediation().fixed();
                 removed += run.remediation().removed();
+                notApplicable += run.remediation().notApplicable();
             }
             if (run.matching() != null) {
                 matchedDeploys += run.matching().deploys();

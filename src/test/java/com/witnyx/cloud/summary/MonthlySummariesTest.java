@@ -131,7 +131,7 @@ class MonthlySummariesTest {
         assertThat(summary.releases()).isEmpty();
         assertThat(summary.uploadFailures()).isEmpty();
         assertThat(summary.withoutDeploy()).isEmpty();
-        assertThat(summary.findings()).isEqualTo(new Findings(0, 0, 0, 0, 0, 0));
+        assertThat(summary.findings()).isEqualTo(new Findings(0, 0, 0, 0, 0, 0, 0));
         assertThat(summary.response()).isEqualTo(new Response(0, 0, null, 0, 0, 0));
     }
 
@@ -167,7 +167,7 @@ class MonthlySummariesTest {
 
         // opened in October: removedInMonth, fixedLate, stillOpen, markedTwice; the one opened at TO is November's
         // open at the end: stillOpen (closed by a November deploy); markedBefore and markedTwice are not affected
-        assertThat(summary.findings()).isEqualTo(new Findings(4, 2, 1, 1, 1, 0));
+        assertThat(summary.findings()).isEqualTo(new Findings(4, 2, 1, 0, 1, 1, 0));
     }
 
     /**
@@ -185,9 +185,9 @@ class MonthlySummariesTest {
         UUID november = chain.deploy(TO.plus(Duration.ofDays(3)), SHOP, "production", "deploy");
         chain.notAffected(TO.plus(Duration.ofDays(3)).plus(Duration.ofHours(1)), finding, november);
 
-        assertThat(chain.summarise(YearMonth.of(2026, 9)).findings()).isEqualTo(new Findings(1, 0, 0, 1, 0, 0));
-        assertThat(chain.summarise(OCTOBER).findings()).isEqualTo(new Findings(0, 0, 0, 0, 0, 0));
-        assertThat(chain.summarise(YearMonth.of(2026, 11)).findings()).isEqualTo(new Findings(0, 0, 0, 0, 0, 0));
+        assertThat(chain.summarise(YearMonth.of(2026, 9)).findings()).isEqualTo(new Findings(1, 0, 0, 0, 1, 0, 0));
+        assertThat(chain.summarise(OCTOBER).findings()).isEqualTo(new Findings(0, 0, 0, 0, 0, 0, 0));
+        assertThat(chain.summarise(YearMonth.of(2026, 11)).findings()).isEqualTo(new Findings(0, 0, 0, 0, 0, 0, 0));
     }
 
     /**
@@ -367,6 +367,26 @@ class MonthlySummariesTest {
         assertThat(onlyDecided.summarise().response()).isEqualTo(new Response(0, 0, null, 0, 0, 0));
     }
 
+    /**
+     * A finding closed as not applicable counts as closed, apart from those fixed and removed, and is left out of the
+     * median: it was never fixed (issue #16).
+     */
+    @Test
+    void aFindingClosedAsNotApplicableCountsApartAndIsLeftOutOfTheMedian() {
+        Chain chain = new Chain();
+        UUID deploy = chain.deploy(oct(-40, 0), SHOP, "production", "deploy");
+        UUID notApplicable = chain.opened(oct(-39, 0), deploy, "CVE-2026-0601");
+        UUID quick = chain.opened(oct(1, 0), deploy, "CVE-2026-0602");
+        UUID closing = chain.deploy(oct(2, 0), SHOP, "production", "deploy");
+        chain.close(EvidenceType.NOT_APPLICABLE, oct(2, 1), notApplicable, closing);
+        chain.close(EvidenceType.FIXED, oct(2, 1), quick, closing);
+
+        MonthlySummary summary = chain.summarise();
+
+        assertThat(summary.findings()).isEqualTo(new Findings(1, 1, 0, 1, 0, 0, 0));
+        assertThat(summary.response()).isEqualTo(new Response(0, 0, Duration.ofDays(1), 1, 0, 1));
+    }
+
     /** The CLI's reported failures are named by the service's deploy entries, which follow them in the chain. */
     @Test
     void uploadFailuresRecordedInTheMonthAreCountedPerServiceAndEnvironment() {
@@ -415,9 +435,11 @@ class MonthlySummariesTest {
     @Test
     void aSummaryRefusesAnEndBeforeItsStartAndCountsThatDoNotAddUp() {
         assertThatIllegalArgumentException().isThrownBy(() -> new MonthlySummary(TENANT, "Acme", OCTOBER, TO, FROM,
-                MADE_AT, List.of(), List.of(), new Findings(0, 0, 0, 0, 0, 0), new Response(0, 0, null, 0, 0, 0),
+                MADE_AT, List.of(), List.of(), new Findings(0, 0, 0, 0, 0, 0, 0), new Response(0, 0, null, 0, 0, 0),
                 List.of(), List.of(), List.of())).withMessage("to must not be before from");
-        assertThatIllegalArgumentException().isThrownBy(() -> new Findings(0, 0, 0, 0, 1, 2))
+        assertThatIllegalArgumentException().isThrownBy(() -> new Findings(0, 0, 0, 0, 0, 1, 2))
+                .withMessage("finding counts must not be negative or exceed the open ones");
+        assertThatIllegalArgumentException().isThrownBy(() -> new Findings(0, 0, 0, -1, 0, 0, 0))
                 .withMessage("finding counts must not be negative or exceed the open ones");
         assertThatIllegalArgumentException().isThrownBy(() -> new Response(0, 0, null, 1, 1, 0))
                 .withMessage("a median goes with the count of findings it is taken over");

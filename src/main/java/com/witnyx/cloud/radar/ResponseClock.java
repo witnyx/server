@@ -1,5 +1,6 @@
 package com.witnyx.cloud.radar;
 
+import com.witnyx.cloud.evidence.EvidenceType;
 import com.witnyx.cloud.tenant.TenantDirectory;
 import com.witnyx.cloud.tenant.TenantScope;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,6 +33,7 @@ import java.util.UUID;
  * failed), from the opening, and says which. A duration is never negative: a closing deploy that arrived before the
  * first alert (during the run that opened the finding) gives zero, as does an acknowledgement through an email that
  * was counted failed although it arrived. The times themselves stay as they are, in the timeline and in the evidence.
+ * A finding closed as {@code not_applicable} was never fixed: it keeps its close time and has no time to fix.
  */
 @Service
 public class ResponseClock {
@@ -40,6 +42,8 @@ public class ResponseClock {
     public static final String FROM_ALERT = "alert";
     /** {@link FindingTimeline#fixMeasuredFrom()}: from the opening, when no alert was accepted. */
     public static final String FROM_OPENED = "opened";
+
+    private static final String NOT_APPLICABLE = EvidenceType.NOT_APPLICABLE.wireName();
 
     private static final String SELECT = """
             SELECT f.id, f.service_id, f.environment, f.ids, f.exploited_as_of, f.opened_at, f.acknowledged_at,
@@ -105,11 +109,13 @@ public class ResponseClock {
         Instant firstAlertAt = instant(rs, "first_alert_at");
         Instant acknowledgedAt = instant(rs, "acknowledged_at");
         Instant closedAt = instant(rs, "closed_at");
+        String closedAs = rs.getString("closed_as");
         Duration timeToAcknowledge = firstAlertAt == null || acknowledgedAt == null
                 ? null : between(firstAlertAt, acknowledgedAt);
-        String fixMeasuredFrom = closedAt == null ? null : firstAlertAt != null ? FROM_ALERT : FROM_OPENED;
-        Duration timeToFix = closedAt == null
-                ? null : between(firstAlertAt != null ? firstAlertAt : openedAt, closedAt);
+        // a not_applicable close is not a fix (issue #16)
+        boolean fixed = closedAt != null && !NOT_APPLICABLE.equals(closedAs);
+        String fixMeasuredFrom = !fixed ? null : firstAlertAt != null ? FROM_ALERT : FROM_OPENED;
+        Duration timeToFix = !fixed ? null : between(firstAlertAt != null ? firstAlertAt : openedAt, closedAt);
         return new FindingTimeline(
                 rs.getObject("id", UUID.class),
                 rs.getObject("service_id", UUID.class),
@@ -120,7 +126,7 @@ public class ResponseClock {
                 firstAlertAt,
                 acknowledgedAt,
                 rs.getString("acknowledged_by"),
-                rs.getString("closed_as"),
+                closedAs,
                 closedAt,
                 timeToAcknowledge,
                 timeToFix,

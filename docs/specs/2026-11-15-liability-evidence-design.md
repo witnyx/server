@@ -75,7 +75,7 @@ user ─► Dossier builder ─► zip (PDF + JSON + proofs + TSA tokens + verif
 | **Ledger** | Normalised "observations" derived from snapshots and from backfilled history | Archiver output |
 | **Radar** | Hourly. Matches each service's current production SBOM against the latest ledger state and opens findings | Ledger, core matching |
 | **Alerts** | Sends the alert email and handles the signed acknowledge link. Both are evidence entries | Radar, email provider |
-| **Remediation tracker** | On each deploy, compares components with the open findings and records `fixed` or `removed` | Ingest API, Radar |
+| **Remediation tracker** | On each deploy, compares components with the open findings and records `fixed`, `removed` or `not_applicable` | Ingest API, Radar |
 | **Dossier builder** | Assembles the zip and writes an `export` evidence entry | everything above |
 | **Web app** | Services, deploy timeline, findings with their timelines, exports, API keys, billing | `/api/v1` only |
 
@@ -95,7 +95,7 @@ Each entry has these fields:
 
 `hash = SHA-256(RFC 8785 canonical JSON of the entry without "hash")`.
 
-Entry types for the beta: `deploy`, `finding_opened`, `alert_sent`, `alert_acknowledged`, `not_affected_recorded`, `fixed`, `removed`, `upload_gap_reported`, `export`. The system chain adds `source_snapshot` and `source_unavailable`.
+Entry types for the beta: `deploy`, `finding_opened`, `alert_sent`, `alert_acknowledged`, `not_affected_recorded`, `fixed`, `removed`, `upload_gap_reported`, `export`. The system chain adds `source_snapshot` and `source_unavailable`. Issue #16 adds `not_applicable`: a later deploy still runs the version a finding was opened on, and the ledger no longer reads that version as affected, for instance since the entry that matched it is for another distribution release. The deploy fixed nothing, so it is not a fix and has no time to fix.
 
 `not_affected_recorded` reuses the CLI report's not-affected entries, which already require a human `approvedBy`.
 
@@ -197,7 +197,7 @@ TDD, as in the core repository.
   - RFC 8785 official test vectors;
   - Merkle tree and proofs against fixed vectors;
   - known-when computation on recorded feed fixtures, covering observed versus reconstructed grades;
-  - remediation diffs (`fixed`, `removed`, still affected);
+  - remediation diffs (`fixed`, `removed`, `not_applicable`, still affected);
   - ack-token signing and expiry.
 - **Integration tests:** PostgreSQL in Testcontainers, covering:
   - row-level security isolation between two tenants;

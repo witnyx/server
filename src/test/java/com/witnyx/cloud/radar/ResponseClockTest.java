@@ -167,6 +167,23 @@ class ResponseClockTest extends DatabaseTest {
         assertThat(timeline.fixMeasuredFrom()).isEqualTo("opened");
     }
 
+    /** A {@code not_applicable} close keeps its time but is not a fix: no time to fix (issue #16). */
+    @Test
+    void aNotApplicableCloseMeasuresNoTimeToFix() {
+        Tenant tenant = new Tenant();
+        Finding finding = tenant.finding(OPENED);
+        tenant.delivery(finding, "accepted", ALERTED);
+        Instant deployed = OPENED.plus(Duration.ofHours(3));
+        findings.close(tenant.id, finding.id(), "not_applicable", tenant.deploy, 8, deployed);
+
+        FindingTimeline timeline = tenant.timeline(finding);
+
+        assertThat(timeline.closedAs()).isEqualTo("not_applicable");
+        assertThat(timeline.closedAt()).isEqualTo(deployed);
+        assertThat(timeline.timeToFix()).isNull();
+        assertThat(timeline.fixMeasuredFrom()).isNull();
+    }
+
     /**
      * A deploy can arrive while the run that opens a finding from the deploy before it is going on, and the alert of
      * that run comes after it. The fix was in production when the alert went out: zero, with both times kept. So is

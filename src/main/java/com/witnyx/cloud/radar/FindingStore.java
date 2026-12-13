@@ -144,7 +144,7 @@ public class FindingStore {
     /**
      * Closes the finding.
      *
-     * @param closedAs {@code fixed} or {@code removed}
+     * @param closedAs {@code fixed}, {@code removed} or {@code not_applicable}
      * @param at       the closing deploy's {@code received_at}
      * @throws IllegalArgumentException for a finding the tenant does not have
      */

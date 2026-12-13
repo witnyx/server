@@ -86,6 +86,13 @@ describe("the finding page", () => {
     expect(screen.getByText("not known")).toBeInTheDocument();
   });
 
+  it("names a close as not applicable in words", async () => {
+    page(detail({ finding: { ...finding, state: "not_applicable", closedAt: "2026-11-17T10:00:00.000Z" } }));
+
+    expect(await screen.findByText("not applicable")).toBeInTheDocument();
+    expect(screen.queryByText("not_applicable")).not.toBeInTheDocument();
+  });
+
   it("tells each event in words, with who did it", async () => {
     page(
       detail({
@@ -132,6 +139,11 @@ describe("the finding page", () => {
       "Marked not affected by a report",
     );
     expect(describeEvent(event(2, "not_affected_recorded", "system", null, null))).toBe("Marked not affected by a report");
+    expect(describeEvent(event(9, "not_applicable", "system", null, "by deploy 11111111-2222-4333-8444-555555555555"))).toBe(
+      "Closed as not applicable by deploy 11111111-2222-4333-8444-555555555555",
+    );
+    expect(describeEvent(event(9, "not_applicable", "system", null, null))).toBe("Closed as not applicable");
+    expect(describeEvent(event(9, "removed", "system", null, "by deploy x"))).toBe("Closed as removed by deploy x");
   });
 
   it("shows known-when rows with day precision and grades, and explains the grades", async () => {

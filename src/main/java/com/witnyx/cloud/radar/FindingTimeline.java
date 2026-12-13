@@ -25,13 +25,14 @@ import java.util.UUID;
  *                          recipient; null when none was
  * @param acknowledgedAt    when a person acknowledged it; null while no one has
  * @param acknowledgedBy    who acknowledged it, as the actor {@code user:<uuid>}; null while no one has
- * @param closedAs          {@code fixed} or {@code removed}; null while open
+ * @param closedAs          {@code fixed}, {@code removed} or {@code not_applicable}; null while open
  * @param closedAt          the {@code received_at} of the deploy that closed it; null while open
  * @param timeToAcknowledge from {@code firstAlertAt} to {@code acknowledgedAt}, never negative; null unless both are
  *                          set
  * @param timeToFix         from {@code firstAlertAt}, or from {@code openedAt} when no alert was accepted, to
- *                          {@code closedAt}, never negative; null while open
- * @param fixMeasuredFrom   where {@code timeToFix} starts: {@code alert} or {@code opened}; null while open
+ *                          {@code closedAt}, never negative; null while open, and for {@code not_applicable},
+ *                          which is not a fix
+ * @param fixMeasuredFrom   where {@code timeToFix} starts: {@code alert} or {@code opened}; null when it is
  */
 public record FindingTimeline(UUID finding, UUID service, String environment, List<String> ids,
                               LocalDate exploitedOn, Instant openedAt, Instant firstAlertAt, Instant acknowledgedAt,

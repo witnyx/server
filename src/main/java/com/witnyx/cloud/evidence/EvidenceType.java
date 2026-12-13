@@ -34,7 +34,13 @@ public enum EvidenceType {
     REMOVED("removed"),
 
     /** A dossier was exported; the subject names its scope by ids and times and carries the hash of its checksums. */
-    EXPORT("export");
+    EXPORT("export"),
+
+    /**
+     * A later deploy still runs the version a finding was opened on, and the ledger no longer reads that version as
+     * affected: what is known changed, not the deploy (issue #16). Not a fix.
+     */
+    NOT_APPLICABLE("not_applicable");
 
     private final String wireName;
 

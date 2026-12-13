@@ -67,8 +67,8 @@ public class FindingsController {
 
     /**
      * {@code GET /api/v1/findings}: the tenant's findings, newest opened first. {@code state} is {@code open} (not
-     * closed, the default), {@code closed} ({@code fixed} or {@code removed}) or {@code all}; {@code service} keeps
-     * one service's, and a service the tenant does not have is {@code 404}.
+     * closed, the default), {@code closed} ({@code fixed}, {@code removed} or {@code not_applicable}) or
+     * {@code all}; {@code service} keeps one service's, and a service the tenant does not have is {@code 404}.
      */
     @GetMapping(path = "/api/v1/findings", produces = MediaType.APPLICATION_JSON_VALUE)
     public FindingList findings(@AuthenticationPrincipal WebUser user,

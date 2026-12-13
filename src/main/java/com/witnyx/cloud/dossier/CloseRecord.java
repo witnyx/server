@@ -5,10 +5,10 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * The {@code fixed} or {@code removed} entry that closed a finding.
+ * The {@code fixed}, {@code removed} or {@code not_applicable} entry that closed a finding.
  *
- * @param entry  the {@code fixed} or {@code removed} entry
- * @param as     {@code fixed} or {@code removed}
+ * @param entry  the closing entry
+ * @param as     {@code fixed}, {@code removed} or {@code not_applicable}
  * @param deploy the deploy that closed it
  * @param at     the time of that deploy's own entry, when the finding counts as closed (ruling 11)
  */

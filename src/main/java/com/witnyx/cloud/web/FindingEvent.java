@@ -10,7 +10,8 @@ import java.time.Instant;
  * @param seq        the entry's seq in the tenant chain
  * @param recordedAt the entry's {@code recordedAt}
  * @param type       the entry's type, by its wire name: {@code finding_opened}, {@code not_affected_recorded},
- *                   {@code alert_sent}, {@code alert_acknowledged}, {@code fixed} or {@code removed}
+ *                   {@code alert_sent}, {@code alert_acknowledged}, {@code fixed}, {@code removed} or
+ *                   {@code not_applicable}
  * @param actorKind  who the entry names: {@code person} or {@code erased} for the person who acknowledged, or for
  *                   the person an alert went to; {@code system} for everything else
  * @param actorName  the person's display name, outside text, through {@code TerminalText.safe}, while the person

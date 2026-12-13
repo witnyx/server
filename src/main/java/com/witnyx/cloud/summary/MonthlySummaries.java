@@ -61,7 +61,8 @@ import java.util.function.Function;
  * production deploy whose report keeps it, so a later entry is not a new decision (review ruling R2). The median time
  * to fix leaves out a finding with a {@code not_affected_recorded} entry before its {@code fixed} or {@code removed}
  * entry in the chain: the customer had decided it did not affect them, so its later close is not a fix; it still
- * counts as closed (review ruling R10). Services are known from their {@code deploy} entries, never from the
+ * counts as closed (review ruling R10). It also leaves out a {@code not_applicable} close, which has no time to fix
+ * (issue #16). Services are known from their {@code deploy} entries, never from the
  * {@code services} table, and a service is named as its first {@code deploy} entry names it. Nothing is logged: the
  * caller says what it did.
  */
@@ -70,6 +71,7 @@ public class MonthlySummaries {
 
     private static final String DEPLOY = "deploy";
     private static final String FIXED = EvidenceType.FIXED.wireName();
+    private static final String REMOVED = EvidenceType.REMOVED.wireName();
     private static final String ACCEPTED = Delivery.ACCEPTED.wireName();
     private static final Comparator<Place> PLACE_ORDER = Comparator.comparing(Place::serviceName)
             .thenComparing(Place::environment).thenComparing(Place::service);
@@ -182,6 +184,7 @@ public class MonthlySummaries {
         int opened = 0;
         int fixed = 0;
         int removed = 0;
+        int notApplicable = 0;
         int notAffected = 0;
         int open = 0;
         int openKnownExploited = 0;
@@ -198,8 +201,10 @@ public class MonthlySummaries {
             if (closed != null && within(closed.at(), from, to)) {
                 if (FIXED.equals(closed.as())) {
                     fixed++;
-                } else {
+                } else if (REMOVED.equals(closed.as())) {
                     removed++;
+                } else {
+                    notApplicable++;
                 }
                 ClockRecord clock = finding.clock();
                 if (clock.timeToFix() != null && !markedBeforeClose(finding.notAffected(), closed)) {
@@ -238,7 +243,7 @@ public class MonthlySummaries {
                 timesToFix.size(), fromAlert, timesToFix.size() - fromAlert);
         return new MonthlySummary(history.tenant().id(), history.tenant().name(), month, from, to, madeAt,
                 counts(deploys, names), counts(releases, names),
-                new Findings(opened, fixed, removed, notAffected, open, openKnownExploited), response,
+                new Findings(opened, fixed, removed, notApplicable, notAffected, open, openKnownExploited), response,
                 counts(failures, names), withoutDeploy, coverage);
     }
 

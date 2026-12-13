@@ -87,13 +87,15 @@ public final class SummaryText {
         text.append("Opened: ").append(findings.opened()).append('\n')
                 .append("Closed as fixed: ").append(findings.fixed()).append('\n')
                 .append("Closed as removed: ").append(findings.removed()).append('\n')
+                .append("Closed as not applicable: ").append(findings.notApplicable()).append('\n')
                 .append("Marked not affected: ").append(findings.notAffected()).append('\n')
                 .append("Open at the end of the period: ").append(findings.open()).append(", of which ")
                 .append(findings.openKnownExploited()).append(" known exploited\n");
         line(text, "", "", "Each number counts findings. A finding is closed when the deploy that closed it "
-                + "was recorded. Known exploited: the finding was opened as exploited, or cisa-kev or enisa-kev "
-                + "listed it as exploited before the end of the period, as the ledger stood when the summary was "
-                + "made.");
+                + "was recorded. Not applicable: that deploy still ran the version the finding was opened on, "
+                + "which the ledger no longer read as affected. Known exploited: the finding was opened as "
+                + "exploited, or cisa-kev or enisa-kev listed it as exploited before the end of the period, as the "
+                + "ledger stood when the summary was made.");
 
         Response response = summary.response();
         section(text, "Response");
@@ -101,17 +103,22 @@ public final class SummaryText {
                 .append("Acknowledgements recorded: ").append(response.acknowledgements()).append('\n');
         Duration median = response.medianTimeToFix();
         if (median == null) {
-            // the closed findings it leaves out are those marked not affected (review ruling R10)
-            text.append(findings.fixed() + findings.removed() == 0
-                    ? "Median time to fix: no finding was closed in " + month + "\n"
-                    : "Median time to fix: none, as each finding closed was marked not affected\n");
+            // the closed findings it leaves out are those marked not affected (review ruling R10) and those closed
+            // as not applicable, which were never fixed
+            if (findings.fixed() + findings.removed() + findings.notApplicable() == 0) {
+                text.append("Median time to fix: no finding was closed in ").append(month).append('\n');
+            } else {
+                line(text, "", ITEM, "Median time to fix: none, as each finding closed was marked not affected"
+                        + (findings.notApplicable() == 0 ? "" : " or closed as not applicable"));
+            }
         } else {
             line(text, "", ITEM, "Median time to fix: " + duration(median) + ", from "
                     + count(response.closed(), "finding", "findings") + " closed");
             line(text, "", "", "The time to fix runs from the first accepted alert email ("
                     + count(response.fromAlert(), "finding", "findings") + "), or from the opening when no alert "
                     + "email was accepted (" + count(response.fromOpening(), "finding", "findings") + "), to the "
-                    + "deploy that closed the finding. Findings marked not affected are left out.");
+                    + "deploy that closed the finding. Findings marked not affected, and those closed as not "
+                    + "applicable, are left out.");
         }
 
         places(text, "Failed uploads your CI reported: ", summary.uploadFailures());

@@ -10,7 +10,7 @@ import java.util.Objects;
  * @param serviceName  the service's name
  * @param environment  the production environment
  * @param ids          the vulnerability identifiers, sorted, as the finding stores them
- * @param open         false once a deploy fixed the finding or removed its component
+ * @param open         false once a later deploy closed the finding
  * @param acknowledged true once someone acknowledged it
  */
 public record AckView(String serviceName, String environment, List<String> ids, boolean open, boolean acknowledged) {

@@ -420,6 +420,28 @@ class TenantHistoryTest {
                 Duration.ofHours(29), ClockRecord.FROM_OPENED));
     }
 
+    /**
+     * A {@code not_applicable} close is read as the others are, but it is not a fix: the clock keeps its time, and
+     * measures no time to fix (issue #16).
+     */
+    @Test
+    void aNotApplicableCloseIsReadAndMeasuresNoTimeToFix() {
+        Chain chain = new Chain();
+        UUID opening = UUID.randomUUID();
+        UUID closing = UUID.randomUUID();
+        UUID finding = UUID.randomUUID();
+        chain.deploy(at(0), opening);
+        chain.opened(at(1), finding, opening, 0, false, "CVE-2026-1");
+        chain.alert(at(2), UUID.randomUUID(), ANA, "accepted", finding, "new");
+        chain.deploy(at(30), closing);
+        EvidenceEntry notApplicable = chain.close(EvidenceType.NOT_APPLICABLE, at(31), finding, closing);
+
+        FindingRecord record = chain.history().findings().getFirst();
+
+        assertThat(record.closed()).isEqualTo(new CloseRecord(ref(notApplicable), "not_applicable", closing, at(30)));
+        assertThat(record.clock()).isEqualTo(new ClockRecord(at(1), at(2), null, at(30), null, null, null));
+    }
+
     @Test
     void keepsTheFirstAcknowledgementAndTheFirstClose() {
         Chain chain = new Chain();

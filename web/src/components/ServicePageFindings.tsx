@@ -3,7 +3,7 @@ import { useFindings } from "@/api/queries";
 import { ServicesLoadError } from "@/components/ServicesLoadError";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatTime } from "@/lib/format";
+import { formatState, formatTime } from "@/lib/format";
 
 /** The open findings of one service (acknowledged ones and ones marked not affected included). */
 export function ServicePageFindings({ serviceId }: { serviceId: string }) {
@@ -39,7 +39,7 @@ export function ServicePageFindings({ serviceId }: { serviceId: string }) {
               <TableCell className="break-all">{finding.packageUrl ?? "unknown package"}</TableCell>
               <TableCell>
                 <div className="flex flex-wrap gap-1">
-                  <Badge variant="outline">{finding.state}</Badge>
+                  <Badge variant="outline">{formatState(finding.state)}</Badge>
                   {finding.exploited && <Badge variant="destructive">Exploited</Badge>}
                   {finding.notAffected && <Badge variant="secondary">Not affected</Badge>}
                 </div>
