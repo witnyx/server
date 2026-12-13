@@ -1,6 +1,6 @@
 # Run your own Witnyx server
 
-This guide runs the Witnyx server on a machine of yours with Docker Compose, from the first start to backups and upgrades. It is written for version 0.1.0. You run the server, and nothing is sent to Witnyx.
+This guide runs the Witnyx server on a machine of yours with Docker Compose, from the first start to backups and upgrades. It is written for version 0.2.0. You run the server, and nothing is sent to Witnyx.
 
 To look at the server first, without any of this, start the demo on your own computer: [The demo stays on your machine](#the-demo-stays-on-your-machine).
 
@@ -21,7 +21,7 @@ To look at the server first, without any of this, start the demo on your own com
 15. [Backups and the restore drill](#backups-and-the-restore-drill)
 16. [Upgrades](#upgrades)
 17. [Derive the ledger again](#derive-the-ledger-again)
-18. [Known limits in 0.1.0](#known-limits-in-010)
+18. [Known limits in 0.2.0](#known-limits-in-020)
 19. [The demo stays on your machine](#the-demo-stays-on-your-machine)
 
 ## What you need
@@ -46,7 +46,7 @@ Nothing is sent to Witnyx. The server asks only the sources above and the provid
 ```bash
 git clone https://github.com/witnyx/server
 cd server
-git checkout v0.1.0
+git checkout v0.2.0
 ```
 
 Use the newest release's tag; its notes are in `docs/releases/`. Every command in this guide runs from this folder, as a user who may run `docker`.
@@ -114,15 +114,15 @@ The server starts without any of them. Each is empty or off, or keeps its defaul
 | `witnyx.anchor.providers` | `deploy/config/application.yml` | The timestamp provider. | [Timestamps](#timestamps) |
 | `witnyx.web` | `deploy/config/application.yml` | The web app and its sign-in. | [Sign-in](#sign-in-and-the-web-app-optional) |
 | `witnyx.web.operator-contact` | `deploy/config/application.yml` | Your address, shown to people who are not invited: one address of at most 254 characters, no default. Anyone can read it from the server, so use a public address. A value that fails its check turns the web app off. | [Sign-in](#sign-in-and-the-web-app-optional) |
-| `witnyx.signup.notify-to` | `deploy/config/application.yml` | Only for self-service sign-up, which this guide leaves off. Leave it empty. | [Known limits](#known-limits-in-010) |
+| `witnyx.signup.notify-to` | `deploy/config/application.yml` | Only for self-service sign-up, which this guide leaves off. Leave it empty. | [Known limits](#known-limits-in-020) |
 | `witnyx.alerts` and `spring.mail` | `deploy/config/application.yml` | Alert emails, and the mail provider they go through. | [Alert emails](#alert-emails-optional) |
 | `witnyx.summary` | `deploy/config/application.yml` | A monthly summary by email, to people named with `summary-recipient-add`. It needs alert emails on. | [Alert emails](#alert-emails-optional) |
 | `witnyx.ledger` | `deploy/config/application.yml` | Which deploy environments count as production (`production` by default), and each source's daily budget. | [The first days](#the-first-days) |
-| `witnyx.limits.services-per-tenant` | `deploy/config/application.yml` | How many services one workspace may have. Default 100. At the limit, a new service is refused with `limit_reached` (409), in the web app and in `service-create`. Services cannot be deleted, so raise the number to give a workspace more. | [Known limits](#known-limits-in-010) |
-| `witnyx.limits.active-keys-per-service` | `deploy/config/application.yml` | How many keys one service may have that are not revoked. Default 5. At the limit, a new key is refused with `limit_reached` until you revoke one. | [Known limits](#known-limits-in-010) |
-| `witnyx.limits.new-keys-per-day` | `deploy/config/application.yml` | How many new keys one workspace may make in any 24 hours, revoked ones included. Default 50. At the limit, a new key is refused with `limit_reached` until the oldest of those keys is 24 hours old. | [Known limits](#known-limits-in-010) |
+| `witnyx.limits.services-per-tenant` | `deploy/config/application.yml` | How many services one workspace may have. Default 100. At the limit, a new service is refused with `limit_reached` (409), in the web app and in `service-create`. Services cannot be deleted, so raise the number to give a workspace more. | [Known limits](#known-limits-in-020) |
+| `witnyx.limits.active-keys-per-service` | `deploy/config/application.yml` | How many keys one service may have that are not revoked. Default 5. At the limit, a new key is refused with `limit_reached` until you revoke one. | [Known limits](#known-limits-in-020) |
+| `witnyx.limits.new-keys-per-day` | `deploy/config/application.yml` | How many new keys one workspace may make in any 24 hours, revoked ones included. Default 50. At the limit, a new key is refused with `limit_reached` until the oldest of those keys is 24 hours old. | [Known limits](#known-limits-in-020) |
 | `witnyx.limits.sessions-per-person` | `deploy/config/application.yml` | How many signed-in sessions one person may hold at once. Default 5. A sixth sign-in ends that person's oldest session. | [Sign-in](#sign-in-and-the-web-app-optional) |
-| `witnyx.limits.max-history-entries` | `deploy/config/application.yml` | The most evidence entries one workspace may have for the web app and exports to read. Default 100000. Above it, that workspace's pages answer `503 history_too_large`, the monthly summary skips it and an export is refused. Other workspaces are not touched. Raise it only with the memory. | [Known limits](#known-limits-in-010) |
+| `witnyx.limits.max-history-entries` | `deploy/config/application.yml` | The most evidence entries one workspace may have for the web app and exports to read. Default 100000. Above it, that workspace's pages answer `503 history_too_large`, the monthly summary skips it and an export is refused. Other workspaces are not touched. Raise it only with the memory. | [Known limits](#known-limits-in-020) |
 
 ## Start
 
@@ -284,7 +284,7 @@ The proxy's log masks each client's address to its network, and keeps no request
 
 **Your own proxy instead.** Leave `COMPOSE_PROFILES` empty, and put your proxy in front of `127.0.0.1:8080`. Serve the server at the root of its host. Allow bodies of up to 61 MiB on `POST /api/v1/deploys`, which is the largest upload; the bundled `deploy/proxy/Caddyfile` shows the rest of what it does. The app then sees your proxy's address, not the client's, so its limits per client address (sign-ins, uploads with a refused key) count every client together.
 
-**v0.1.0 has no per-address limits at the proxy.** A client can send as many requests as the server takes. If you expose the server, put your own limits in front: at your hosting provider, or in your own proxy.
+**v0.2.0 has no per-address limits at the proxy.** A client can send as many requests as the server takes. If you expose the server, put your own limits in front: at your hosting provider, or in your own proxy.
 
 ## Timestamps
 
@@ -638,7 +638,7 @@ With a local build ([The demo](#the-demo-stays-on-your-machine)), build the new 
 
 ## Derive the ledger again
 
-The ledger is derived from the documents the server stored, which stay archived and anchored. A release that reads more of them changes only what is derived from then on. Its notes then say to derive the rows stored before again: for example, the release that starts reading the CVEs that Debian, Ubuntu and Red Hat-family records name in `upstream`, and the distribution release each OSV entry is for, its `ecosystem`. Until then, rows stored before are read as before.
+The ledger is derived from the documents the server stored, which stay archived and anchored. A release that reads more of them changes only what is derived from then on. Its notes then say to derive the rows stored before again: for example 0.2.0, which starts reading the CVEs that Debian, Ubuntu and Red Hat-family records name in `upstream`, and the distribution release each OSV entry is for, its `ecosystem`. Until then, rows stored before are read as before.
 
 This clears what was derived, and the next build derives it all again from the first entry, in order, so each observation keeps its earliest date:
 - **Cleared:** `ledger_inputs` and `ledger_observations`, nothing else.
@@ -707,7 +707,9 @@ docker compose --env-file deploy/.env logs --since 12h app | grep "ledger: the s
 
 The radar's next run matches every production deploy against the ledger derived again. When the rebuild reads more of what the sources said, expect alerts once. After reading `upstream`, for example, every open finding of a package affected by CVE-2023-4911 (glibc) or CVE-2021-4034 (polkit) is marked exploited, with an `exploited` alert for each.
 
-## Known limits in 0.1.0
+When the rebuild reads fewer entries, such as only those for a package's own distribution release, a finding opened only from the others stays open until the service's next production deploy. If that deploy still runs the same version, it closes the finding as `not_applicable`: nothing was fixed, so it has no time to fix.
+
+## Known limits in 0.2.0
 
 - **No tenant deletion.** A tenant's data stays until the database is dropped. To take a person's data out, `identity-erase TENANT-ID user:<uuid>` removes their name and address; the evidence keeps only `user:<uuid>`. To stop a tenant's uploads, revoke its keys.
 - **No per-address limits at the proxy.** If you expose the server, put your own limits in front ([Make it public](#make-it-public-tls)).

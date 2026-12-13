@@ -390,7 +390,7 @@ class DeploymentFilesTest {
         assertThat(read("Dockerfile")).contains("COPY target/witnyx-cloud.jar /app/witnyx-cloud.jar");
         assertThat(read("deploy/build-image.sh")).contains("JAR=\"$CLOUD/target/witnyx-cloud.jar\"");
         for (String file : List.of("Dockerfile", ".dockerignore", "deploy/build-image.sh")) {
-            assertThat(read(file)).as(file).doesNotContain("SNAPSHOT").doesNotContain("0.1.0");
+            assertThat(read(file)).as(file).doesNotContain("SNAPSHOT").doesNotContain("0.2.0");
         }
     }
 
@@ -515,7 +515,7 @@ class DeploymentFilesTest {
         List<String> assignments = example.lines()
                 .filter(line -> !line.startsWith("#") && line.contains("="))
                 .toList();
-        assertThat(assignments).contains("APP_VERSION=0.1.0")
+        assertThat(assignments).contains("APP_VERSION=0.2.0")
                 .noneMatch(line -> line.startsWith("WITNYX_IMAGE="));
         assertThat(example.lines()).containsOnlyOnce("# WITNYX_IMAGE=witnyx-server");
         assertThat(example).contains("IMAGE_TAG=witnyx-server:local deploy/build-image.sh")

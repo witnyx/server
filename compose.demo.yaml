@@ -7,7 +7,7 @@ name: witnyx-demo
 # IMAGE_TAG=witnyx-server:local deploy/build-image.sh (add IMAGE_PLATFORM=linux/arm64 on an arm64 machine, such as a
 # Mac with Apple silicon), set WITNYX_IMAGE=witnyx-server and APP_VERSION=local.
 x-demo-image: &demo-image
-  image: ${WITNYX_IMAGE:-ghcr.io/witnyx/server}:${APP_VERSION:-0.1.0}
+  image: ${WITNYX_IMAGE:-ghcr.io/witnyx/server}:${APP_VERSION:-0.2.0}
 
 services:
   db:
