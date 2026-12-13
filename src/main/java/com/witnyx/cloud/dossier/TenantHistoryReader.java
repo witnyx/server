@@ -41,8 +41,9 @@ import java.util.function.Function;
  * The entries are read as their writers write them: {@code DeployRecorder} ({@code deploy},
  * {@code upload_gap_reported}), {@code Radar} ({@code finding_opened}, {@code not_affected_recorded}),
  * {@code AlertDispatcher} ({@code alert_sent}), {@code Acknowledgements} ({@code alert_acknowledged}) and
- * {@code Remediation} ({@code fixed}, {@code removed}). Other entry types, {@code export} among them, are not part
- * of the history and are skipped, as is an event about a finding the chain never opened. Nothing is logged.
+ * {@code Remediation} ({@code fixed}, {@code removed}, {@code not_applicable}). Other entry types, {@code export}
+ * among them, are not part of the history and are skipped, as is an event about a finding the chain never opened.
+ * Nothing is logged.
  */
 @Service
 public class TenantHistoryReader {
@@ -269,7 +270,7 @@ public class TenantHistoryReader {
                                 names.apply(entry.actor()));
                     }
                 }
-                case FIXED, REMOVED -> {
+                case FIXED, REMOVED, NOT_APPLICABLE -> {
                     Finding finding = findings.get(uuid(subject, "finding"));
                     if (finding != null && finding.closed == null) {
                         UUID deploy = uuid(subject, "deploy");

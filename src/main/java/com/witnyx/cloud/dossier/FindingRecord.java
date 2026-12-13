@@ -20,7 +20,7 @@ import java.util.UUID;
  * @param notAffected     the not-affected decisions recorded for it
  * @param alerts          the {@code alert_sent} entries that list it
  * @param acknowledged    the {@code alert_acknowledged} entry, or null
- * @param closed          the {@code fixed} or {@code removed} entry, or null while open
+ * @param closed          the {@code fixed}, {@code removed} or {@code not_applicable} entry, or null while open
  * @param clock           the response clock from those entries (ruling 11)
  * @param knownWhen       today's ledger answer (ruling 7), or null when it shares no identifier with the finding
  */

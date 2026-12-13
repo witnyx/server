@@ -6,7 +6,7 @@ import { FindingExport } from "@/components/FindingExport";
 import { FindingKnownWhen } from "@/components/FindingKnownWhen";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { formatDuration, formatTime } from "@/lib/format";
+import { formatDuration, formatState, formatTime } from "@/lib/format";
 
 /** The finding: its events, known-when, response times and the export of its vulnerability (rulings 14 and 17). */
 export const Route = createFileRoute("/findings/$findingId")({
@@ -49,7 +49,7 @@ function FindingPage() {
       <section className="flex flex-col gap-3">
         <h1 className="text-2xl font-semibold">Finding</h1>
         <div className="flex flex-wrap gap-2">
-          <Badge variant="secondary">{finding.state}</Badge>
+          <Badge variant="secondary">{formatState(finding.state)}</Badge>
           {finding.exploited && <Badge variant="destructive">exploited</Badge>}
           {finding.notAffected && <Badge variant="outline">not affected</Badge>}
         </div>

@@ -1,6 +1,6 @@
 import type { Schemas } from "@/api/client";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatTime } from "@/lib/format";
+import { formatState, formatTime } from "@/lib/format";
 
 type FindingEvent = Schemas["FindingEvent"];
 
@@ -33,9 +33,10 @@ export function describeEvent(event: FindingEvent): string {
     case "alert_acknowledged":
       return "Alert acknowledged";
     case "fixed":
-    case "removed": {
+    case "removed":
+    case "not_applicable": {
       const match = detail === null ? null : BY_DEPLOY.exec(detail);
-      const closed = `Closed as ${event.type}`;
+      const closed = `Closed as ${formatState(event.type)}`;
       return match === null ? closed : `${closed} by deploy ${match[1]}`;
     }
     default:

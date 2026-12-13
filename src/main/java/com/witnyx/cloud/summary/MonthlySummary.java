@@ -104,6 +104,9 @@ public record MonthlySummary(
      * @param opened             {@code finding_opened} entries recorded in the period
      * @param fixed              findings closed as fixed in the period
      * @param removed            findings closed as removed in the period
+     * @param notApplicable      findings closed as not applicable in the period: a later deploy still ran the
+     *                           version the finding was opened on, which the ledger no longer read as affected
+     *                           (issue #16)
      * @param notAffected        findings whose first {@code not_affected_recorded} entry was recorded in the period:
      *                           findings, not entries, and a decision recorded again for a later deploy does not
      *                           count again (review ruling R2)
@@ -113,11 +116,12 @@ public record MonthlySummary(
      *                           ledger answer has an exploited sighting before {@code to} (amendment A1, as
      *                           ruled)
      */
-    public record Findings(int opened, int fixed, int removed, int notAffected, int open, int openKnownExploited) {
+    public record Findings(int opened, int fixed, int removed, int notApplicable, int notAffected, int open,
+                           int openKnownExploited) {
 
         public Findings {
-            if (opened < 0 || fixed < 0 || removed < 0 || notAffected < 0 || open < 0 || openKnownExploited < 0
-                    || openKnownExploited > open) {
+            if (opened < 0 || fixed < 0 || removed < 0 || notApplicable < 0 || notAffected < 0 || open < 0
+                    || openKnownExploited < 0 || openKnownExploited > open) {
                 throw new IllegalArgumentException("finding counts must not be negative or exceed the open ones");
             }
         }
@@ -130,7 +134,8 @@ public record MonthlySummary(
      * @param acknowledgements findings whose acknowledgement (their first {@code alert_acknowledged} entry) was
      *                         recorded in the period
      * @param medianTimeToFix  the median time to fix of the findings closed in the period, leaving out those marked
-     *                         not affected before their close (review ruling R10), or null when none is left
+     *                         not affected before their close (review ruling R10) and those closed as not
+     *                         applicable, which were never fixed, or null when none is left
      * @param closed           how many findings closed in the period the median is taken over
      * @param fromAlert        of those, how many were measured from the first accepted alert
      * @param fromOpening      of those, how many were measured from the opening, since no alert was accepted

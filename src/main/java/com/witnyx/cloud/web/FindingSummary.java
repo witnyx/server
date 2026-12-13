@@ -15,7 +15,7 @@ import java.util.UUID;
  * @param environment the environment it was found in, through {@code TerminalText.safe}
  * @param ids         the vulnerability's identifiers, as the {@code finding_opened} entry names them
  * @param packageUrl  the component's package URL, outside text, through {@code TerminalText.safe}; or null
- * @param state       {@code open}, {@code acknowledged}, {@code fixed} or {@code removed}
+ * @param state       {@code open}, {@code acknowledged}, {@code fixed}, {@code removed} or {@code not_applicable}
  * @param exploited   true when the radar has marked it exploited (the {@code findings} projection), at its opening
  *                    or later
  * @param notAffected true when a deploy's report marked it not affected

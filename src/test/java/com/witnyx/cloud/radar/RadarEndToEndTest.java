@@ -203,7 +203,7 @@ class RadarEndToEndTest extends DatabaseTest {
 
         RadarJob.TenantRun first = job.runTenant(tenant.id());
 
-        assertThat(first).isEqualTo(new RadarJob.TenantRun(new RemediationResult(1, 0, 0),
+        assertThat(first).isEqualTo(new RadarJob.TenantRun(new RemediationResult(1, 0, 0, 0),
                 new RadarResult(1, 1, 0, 1, 0, 0), new DispatchResult(1, 1, 0, 0, 0)));
         Finding finding = findings.open(tenant.id()).getFirst();
         assertThat(finding.ids()).containsExactly(cve, record);
@@ -238,7 +238,7 @@ class RadarEndToEndTest extends DatabaseTest {
 
         RadarJob.TenantRun second = job.runTenant(tenant.id());
 
-        assertThat(second).isEqualTo(new RadarJob.TenantRun(new RemediationResult(1, 1, 0),
+        assertThat(second).isEqualTo(new RadarJob.TenantRun(new RemediationResult(1, 1, 0, 0),
                 new RadarResult(1, 1, 0, 0, 0, 0), new DispatchResult(0, 0, 0, 0, 0)));
         assertThat(findings.open(tenant.id())).isEmpty();
         assertThat(smtp.messages()).hasSize(1);

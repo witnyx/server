@@ -214,7 +214,7 @@ class RemediationTest extends DatabaseTest {
         DeployReceipt fix = tenant.deploy(purl(name, FIXED));
         clock.set(RUN);
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0, 0));
 
         List<EvidenceEntry> fixed = tenant.entries(EvidenceType.FIXED);
         assertThat(fixed).hasSize(1);
@@ -247,7 +247,7 @@ class RemediationTest extends DatabaseTest {
         DeployReceipt removal = tenant.deploy(purl(other, AFFECTED));
         clock.set(RUN);
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 1));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 1, 0));
 
         List<EvidenceEntry> removed = tenant.entries(EvidenceType.REMOVED);
         assertThat(removed).hasSize(1);
@@ -276,7 +276,7 @@ class RemediationTest extends DatabaseTest {
         DeployReceipt again = tenant.deploy(purl(name, AFFECTED));
         long head = tenant.headSeq();
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 0));
 
         assertThat(tenant.headSeq()).isEqualTo(head);
         assertThat(tenant.finding(opened.id())).isEqualTo(opened);
@@ -298,14 +298,14 @@ class RemediationTest extends DatabaseTest {
         // one component of the package is fixed, the other is not
         DeployReceipt mixed = tenant.deploy(purl(name, FIXED), purl(name, AFFECTED));
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 0, 0, 0));
 
         assertThat(tenant.headSeq()).as("only the two deploy entries").isEqualTo(head + 2);
         assertThat(tenant.finding(opened.id())).isEqualTo(opened);
         assertThat(tenant.cursor()).isEqualTo(mixed.evidenceSeq());
 
         DeployReceipt fix = tenant.deploy(purl(name, FIXED));
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0, 0));
         assertThat(tenant.finding(opened.id()).closedDeploy()).isEqualTo(fix.deployId());
     }
 
@@ -330,7 +330,7 @@ class RemediationTest extends DatabaseTest {
                 .as("the new version is affected, by another vulnerability")
                 .singleElement().satisfies(vulnerability -> assertThat(vulnerability.ids()).contains(otherRecord));
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0, 0));
 
         Finding fixedFinding = opened.stream().filter(f -> f.ids().contains(fixedCve)).findFirst().orElseThrow();
         assertThat(tenant.finding(fixedFinding.id()).closedAs()).isEqualTo("fixed");
@@ -354,8 +354,104 @@ class RemediationTest extends DatabaseTest {
         Finding opened = tenant.onlyOpen();
         tenant.deploy(rpmPurl(name, "1.0-2"));
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0, 0));
         assertThat(tenant.finding(opened.id()).closedAs()).isEqualTo("fixed");
+    }
+
+    // --- a version that is no longer read as affected (issue #16) ---
+
+    /**
+     * A later deploy still runs the version the finding was opened on, and the ledger no longer reads it as affected:
+     * the finding closes as {@code not_applicable}, not {@code fixed}, since what is known changed, not the deploy.
+     * Here the record's only entry is for AlmaLinux 9. The first deploy's package URL names no release, so the entry
+     * is read; the later one names AlmaLinux 8, so it is not. The version is the same.
+     */
+    @Test
+    void theSameVersionNoLongerReadAsAffectedClosesTheFindingAsNotApplicable() {
+        String name = name();
+        insert(160, rpmIn(record(), name, "1:1.0-2", "AlmaLinux:9", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy(rpmPurl(name, "1.0-1"));
+        tenant.runJob();
+        Finding opened = tenant.onlyOpen();
+        clock.set(DEPLOYED);
+        DeployReceipt later = tenant.deploy(almaLinux8(name, "1.0-1"));
+        clock.set(RUN);
+
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 1));
+
+        List<EvidenceEntry> notApplicable = tenant.entries(EvidenceType.NOT_APPLICABLE);
+        assertThat(notApplicable).singleElement().satisfies(entry -> {
+            assertThat(entry.subject()).isEqualTo(Map.of(
+                    "finding", opened.id().toString(),
+                    "deploy", later.deployId().toString()));
+            assertThat(entry.actor()).isEqualTo("system");
+            assertThat(entry.artefacts()).isEmpty();
+            assertThat(entry.recordedAt()).isEqualTo(RUN);
+        });
+        assertThat(tenant.entries(EvidenceType.FIXED)).isEmpty();
+        assertThat(tenant.finding(opened.id()))
+                .extracting(Finding::closedAs, Finding::closedDeploy, Finding::closedSeq, Finding::closedAt)
+                .containsExactly("not_applicable", later.deployId(), notApplicable.getFirst().seq(), DEPLOYED);
+        radar.matchTenant(tenant.id);
+        assertThat(findings.open(tenant.id)).isEmpty();
+    }
+
+    /**
+     * A deploy that changes the version closes the finding as {@code fixed}, even when the rule that leaves the entry
+     * out is what makes the new version unaffected.
+     */
+    @Test
+    void aNewVersionNoLongerReadAsAffectedClosesTheFindingAsFixed() {
+        String name = name();
+        insert(161, rpmIn(record(), name, "1:1.0-9", "AlmaLinux:9", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy(rpmPurl(name, "1.0-1"));
+        tenant.runJob();
+        Finding opened = tenant.onlyOpen();
+        tenant.deploy(almaLinux8(name, "1.0-2"));
+
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0, 0));
+        assertThat(tenant.finding(opened.id()).closedAs()).isEqualTo("fixed");
+        assertThat(tenant.entries(EvidenceType.NOT_APPLICABLE)).isEmpty();
+    }
+
+    /**
+     * The version compared is the one the package URLs name, without their epoch qualifier: a package URL stored
+     * before issue #10 has none, whatever its SBOM said. So a finding opened on {@code openssl@1.0-1} stays the same
+     * version when the next deploy stores {@code openssl@1.0-1?distro=almalinux-8&epoch=1}: never called fixed when
+     * nothing but what is stored changed.
+     */
+    @Test
+    void anOpeningStoredWithoutItsEpochIsStillTheSameVersion() {
+        String name = name();
+        insert(163, rpmIn(record(), name, "1:1.0-2", "AlmaLinux:9", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy("pkg:rpm/almalinux/" + name + "@1.0-1?arch=x86_64");
+        tenant.runJob();
+        Finding opened = tenant.onlyOpen();
+        tenant.deploy(almaLinux8(name, "1.0-1"));
+
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 1));
+        assertThat(tenant.finding(opened.id()).closedAs()).isEqualTo("not_applicable");
+    }
+
+    /**
+     * When the deploy runs the opening version beside others of the same package, and none of them is affected, the
+     * opening version is still there: {@code not_applicable}.
+     */
+    @Test
+    void theOpeningVersionBesideAnotherStillClosesTheFindingAsNotApplicable() {
+        String name = name();
+        insert(162, rpmIn(record(), name, "1:1.0-2", "AlmaLinux:9", cve()));
+        Tenant tenant = new Tenant();
+        tenant.deploy(rpmPurl(name, "1.0-1"));
+        tenant.runJob();
+        Finding opened = tenant.onlyOpen();
+        tenant.deploy(almaLinux8(name, "1.0-3"), almaLinux8(name, "1.0-1"));
+
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 1));
+        assertThat(tenant.finding(opened.id()).closedAs()).isEqualTo("not_applicable");
     }
 
     /** {@link Purl}'s equality leaves the qualifiers out, so the answers are kept by the package URL as stored. */
@@ -370,7 +466,7 @@ class RemediationTest extends DatabaseTest {
         // 1:1.0-2 is fixed, and 1.0-2 in epoch 0 is still affected
         tenant.deploy(rpmPurl(name, "1.0-2"), "pkg:rpm/almalinux/" + name + "@1.0-2");
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 0));
         assertThat(findings.open(tenant.id)).extracting(Finding::id).containsExactly(opened.id());
     }
 
@@ -390,7 +486,7 @@ class RemediationTest extends DatabaseTest {
                 new ParsedSbom.ComponentRow(1, "pkg:npm/" + name, "b", null)));
         DeployReceipt deploy = tenant.upload(0, ENVIRONMENT, "deploy", sbom, sbomBytes);
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 0));
 
         assertThat(tenant.finding(opened.id())).isEqualTo(opened);
         assertThat(tenant.cursor()).isEqualTo(deploy.evidenceSeq());
@@ -413,7 +509,7 @@ class RemediationTest extends DatabaseTest {
         // not a production environment: never read
         tenant.upload(0, STAGING, "deploy", purl(other, AFFECTED));
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 0, 0, 0));
 
         assertThat(tenant.headSeq()).as("only the three deploy entries").isEqualTo(head + 3);
         assertThat(tenant.finding(opened.id())).isEqualTo(opened);
@@ -430,7 +526,7 @@ class RemediationTest extends DatabaseTest {
         Finding opened = tenant.onlyOpen();
         tenant.upload(0, ENVIRONMENT, "release", purl(name(), AFFECTED));
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(0, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(0, 0, 0, 0));
 
         assertThat(tenant.finding(opened.id())).isEqualTo(opened);
         assertThat(tenant.cursor()).isEqualTo(deploy.evidenceSeq());
@@ -456,7 +552,7 @@ class RemediationTest extends DatabaseTest {
         };
 
         assertThat(remediation(knowsNothing, progress, Remediation.PAGE_SIZE).processTenant(tenant.id))
-                .isEqualTo(new RemediationResult(2, 0, 0));
+                .isEqualTo(new RemediationResult(2, 0, 0, 0));
 
         assertThat(tenant.finding(opened.id())).isEqualTo(opened);
         assertThat(tenant.cursor()).isEqualTo(opening.evidenceSeq());
@@ -482,7 +578,7 @@ class RemediationTest extends DatabaseTest {
         assertThat(opened.openedDeploy()).isEqualTo(first.deployId());
         assertThat(opened.openedSeq()).isGreaterThan(fix.evidenceSeq());
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 1, 0, 0));
 
         assertThat(tenant.finding(opened.id()))
                 .extracting(Finding::closedAs, Finding::closedDeploy, Finding::closedAt)
@@ -504,7 +600,7 @@ class RemediationTest extends DatabaseTest {
         DeployReceipt back = tenant.deploy(purl(name, AFFECTED));
         clock.set(RUN);
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(2, 1, 0, 0));
 
         assertThat(tenant.finding(opened.id()))
                 .extracting(Finding::closedAs, Finding::closedDeploy, Finding::closedAt)
@@ -524,18 +620,18 @@ class RemediationTest extends DatabaseTest {
         tenant.runJob();
         Finding opened = tenant.onlyOpen();
         DeployReceipt fix = tenant.deploy(purl(name, FIXED));
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 0, 0));
         Finding closed = tenant.finding(opened.id());
         long head = tenant.headSeq();
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(0, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(0, 0, 0, 0));
         assertThat(tenant.headSeq()).isEqualTo(head);
         assertThat(tenant.cursor()).isEqualTo(fix.evidenceSeq());
 
         // a stale move to an earlier deploy is ignored, so no deploy is processed twice
         progress.advance(tenant.id, first.evidenceSeq());
         assertThat(tenant.cursor()).isEqualTo(fix.evidenceSeq());
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(0, 0, 0));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(0, 0, 0, 0));
         assertThat(tenant.headSeq()).isEqualTo(head);
         assertThat(tenant.finding(opened.id())).isEqualTo(closed);
     }
@@ -556,14 +652,14 @@ class RemediationTest extends DatabaseTest {
         Remediation paged = remediation(knownWhen, progress, 2);
 
         // three full pages of two, then an empty one
-        assertThat(paged.processTenant(tenant.id)).isEqualTo(new RemediationResult(6, 1, 0));
+        assertThat(paged.processTenant(tenant.id)).isEqualTo(new RemediationResult(6, 1, 0, 0));
 
         assertThat(tenant.finding(opened.id()).closedDeploy()).isEqualTo(fix.deployId());
         assertThat(tenant.cursor()).isEqualTo(sixth.evidenceSeq());
 
         // a short page ends the run
         DeployReceipt seventh = tenant.deploy(purl(name, FIXED));
-        assertThat(paged.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0));
+        assertThat(paged.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 0));
         assertThat(tenant.cursor()).isEqualTo(seventh.evidenceSeq());
     }
 
@@ -584,14 +680,14 @@ class RemediationTest extends DatabaseTest {
         mine.deploy(purl(name, FIXED));
         theirs.deploy(purl(name, FIXED));
 
-        assertThat(remediation.processTenant(mine.id)).isEqualTo(new RemediationResult(2, 1, 0));
+        assertThat(remediation.processTenant(mine.id)).isEqualTo(new RemediationResult(2, 1, 0, 0));
 
         assertThat(mine.finding(myFinding.id()).closedAs()).isEqualTo("fixed");
         assertThat(theirs.finding(theirFinding.id())).isEqualTo(theirFinding);
         assertThat(theirs.entries(EvidenceType.FIXED)).isEmpty();
         assertThat(theirs.cursor()).isZero();
 
-        assertThat(remediation.processTenant(theirs.id)).isEqualTo(new RemediationResult(2, 1, 0));
+        assertThat(remediation.processTenant(theirs.id)).isEqualTo(new RemediationResult(2, 1, 0, 0));
         assertThat(theirs.finding(theirFinding.id()).closedAs()).isEqualTo("fixed");
         assertThat(mine.entries(EvidenceType.FIXED)).hasSize(1);
     }
@@ -634,7 +730,7 @@ class RemediationTest extends DatabaseTest {
         assertThat(tenant.cursor()).isEqualTo(fix.evidenceSeq());
         assertThat(tenant.headSeq()).isEqualTo(tenant.entries(EvidenceType.FIXED).getFirst().seq());
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 1));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 1, 0));
         assertThat(tenant.finding(toRemove.id()))
                 .extracting(Finding::closedAs, Finding::closedDeploy, Finding::closedAt)
                 .containsExactly("removed", removal.deployId(), removal.receivedAt());
@@ -652,7 +748,7 @@ class RemediationTest extends DatabaseTest {
         tenant.runJob();
         tenant.deploy(purl(fixedName, FIXED));
 
-        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 1));
+        assertThat(remediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 1, 1, 0));
 
         List<EvidenceEntry> written = new ArrayList<>(tenant.entries(EvidenceType.FIXED));
         written.addAll(tenant.entries(EvidenceType.REMOVED));
@@ -670,7 +766,7 @@ class RemediationTest extends DatabaseTest {
         DeployReceipt production = tenant.upload(0, "production", "deploy", empty, sbomBytes);
         tenant.upload(0, ENVIRONMENT, "deploy", empty, sbomBytes);
 
-        assertThat(springRemediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0));
+        assertThat(springRemediation.processTenant(tenant.id)).isEqualTo(new RemediationResult(1, 0, 0, 0));
 
         assertThat(tenant.cursor()).isEqualTo(production.evidenceSeq());
     }
@@ -717,12 +813,22 @@ class RemediationTest extends DatabaseTest {
         return "pkg:rpm/almalinux/" + name + "@" + version + "?arch=x86_64&epoch=1";
     }
 
+    /** An AlmaLinux 8 package URL in epoch 1, written as syft writes it, with its {@code distro}. */
+    private static String almaLinux8(String name, String version) {
+        return "pkg:rpm/almalinux/" + name + "@" + version + "?arch=x86_64&distro=almalinux-8&epoch=1";
+    }
+
     /** An OSV record about {@code rpm:<name>} fixed in {@code fixed}, observed at T1, as OSV writes an RPM range. */
     private static Observation rpm(String record, String name, String fixed, String... aliases) {
+        return rpmIn(record, name, fixed, null, aliases);
+    }
+
+    /** As {@link #rpm(String, String, String, String...)}, from an entry for {@code ecosystem}, or null for none. */
+    private static Observation rpmIn(String record, String name, String fixed, String ecosystem, String... aliases) {
         return new Observation("osv", OBSERVED, record, List.of(aliases), "rpm:" + name, Map.of("ranges",
                 List.of(Map.of("type", "ECOSYSTEM", "events",
                         List.of(Map.of("introduced", "0"), Map.of("fixed", fixed)))), "versions", List.of()),
-                false, T1, SHA_A, null);
+                false, T1, SHA_A, null, List.of(), ecosystem);
     }
 
     /** Records one document input and inserts the observations for it, as the builder does. */

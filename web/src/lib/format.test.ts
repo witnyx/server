@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatDuration, formatTime } from "@/lib/format";
+import { formatDate, formatDuration, formatState, formatTime } from "@/lib/format";
 
 describe("formatting the API's values", () => {
+  it("writes a finding's state in words", () => {
+    expect(formatState("not_applicable")).toBe("not applicable");
+    expect(formatState("fixed")).toBe("fixed");
+    expect(formatState("acknowledged")).toBe("acknowledged");
+  });
+
   it("writes a time in UTC to the minute", () => {
     expect(formatTime("2026-11-18T09:05:07.123Z")).toBe("2026-11-18 09:05 UTC");
     expect(formatTime("2026-01-02T23:59:59.999Z")).toBe("2026-01-02 23:59 UTC");

@@ -25,7 +25,7 @@ import java.util.UUID;
  * @param acknowledgedSeq   the seq of its {@code alert_acknowledged} entry, or null
  * @param acknowledgedBy    the actor {@code user:<uuid>} who acknowledged it, or null
  * @param acknowledgedAt    when it was acknowledged, or null
- * @param closedAs          {@code fixed} or {@code removed}, or null while it is open
+ * @param closedAs          {@code fixed}, {@code removed} or {@code not_applicable}, or null while it is open
  * @param closedDeploy      the deploy that closed it, or null
  * @param closedSeq         the seq of the closing entry, or null
  * @param closedAt          the closing deploy's {@code received_at}, or null
@@ -47,7 +47,7 @@ public record Finding(UUID id, UUID tenantId, UUID serviceId, String environment
         Objects.requireNonNull(openedAt, "openedAt");
     }
 
-    /** True until a later deploy closes it as {@code fixed} or {@code removed}. */
+    /** True until a later deploy closes it as {@code fixed}, {@code removed} or {@code not_applicable}. */
     public boolean open() {
         return closedAs == null;
     }

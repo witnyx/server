@@ -160,7 +160,7 @@ class MonthlySummariesDatabaseTest extends DatabaseTest {
         assertThat(summary.releases()).containsExactly(new PlaceCount(production, 1));
         assertThat(summary.uploadFailures()).containsExactly(new PlaceCount(production, 1));
         assertThat(summary.withoutDeploy()).isEmpty();
-        assertThat(summary.findings()).isEqualTo(new Findings(3, 0, 0, 0, 3, 2));
+        assertThat(summary.findings()).isEqualTo(new Findings(3, 0, 0, 0, 0, 3, 2));
         assertThat(summary.coverage()).isEqualTo(coverage);
     }
 
@@ -190,7 +190,7 @@ class MonthlySummariesDatabaseTest extends DatabaseTest {
 
         MonthlySummary summary = counting.build(tenant.id(), SEPTEMBER, MonthlySummaries.end(SEPTEMBER), List.of());
 
-        assertThat(summary.findings()).isEqualTo(new Findings(4, 0, 0, 0, 4, 2));
+        assertThat(summary.findings()).isEqualTo(new Findings(4, 0, 0, 0, 0, 4, 2));
         verify(citations, times(1)).forFinding(purl(shared), List.of(cve));
         verify(citations, times(1)).forFinding(purl(other), List.of(cve));
         verify(citations, times(1)).forFinding(purl(shared), List.of(secondCve));

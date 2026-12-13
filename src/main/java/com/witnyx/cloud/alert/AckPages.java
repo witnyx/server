@@ -34,7 +34,8 @@ final class AckPages {
             text = "Someone has already acknowledged this finding. There is nothing more to do with this link.";
         } else if (!view.open()) {
             title = "Finding closed";
-            text = "A later deploy fixed this finding or removed its component. There is nothing to acknowledge.";
+            text = "A later deploy closed this finding: it was fixed, its component was removed, or it no longer "
+                    + "applies. There is nothing to acknowledge.";
         } else {
             title = "Acknowledge this finding";
             text = "An alert email named this finding. Acknowledging it records in the evidence log that you have "
@@ -56,7 +57,8 @@ final class AckPages {
             case ALREADY_ACKNOWLEDGED -> response(HttpStatus.OK, page("Already acknowledged",
                     "<p>Someone had already acknowledged this finding. Nothing new was recorded.</p>\n"));
             case CLOSED -> response(HttpStatus.OK, page("Finding closed",
-                    "<p>A later deploy fixed this finding or removed its component. Nothing was recorded.</p>\n"));
+                    "<p>A later deploy closed this finding: it was fixed, its component was removed, or it no "
+                            + "longer applies. Nothing was recorded.</p>\n"));
             case GONE -> gone();
         };
     }

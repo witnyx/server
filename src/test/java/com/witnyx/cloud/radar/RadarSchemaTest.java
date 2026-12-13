@@ -245,6 +245,16 @@ class RadarSchemaTest extends DatabaseTest {
                 .rootCause().hasMessageContaining("violates check constraint \"" + constraint + "\"");
     }
 
+    /** A finding closes as fixed, removed or, since V15, not_applicable (issue #16). */
+    @ParameterizedTest
+    @ValueSource(strings = {"fixed", "removed", "not_applicable"})
+    void aFindingClosesAsFixedRemovedOrNotApplicable(String closedAs) {
+        Map<String, String> row = closedFinding(fixture());
+        row.put("closed_as", "'" + closedAs + "'");
+
+        assertThat(ownerJdbc().sql(insert("findings", row)).update()).isOne();
+    }
+
     /** The limits themselves: 2,048 bytes of package key (in one- or two-byte characters), 50 IDs, 128 characters. */
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '"', value = {

@@ -126,7 +126,8 @@ class AckPagesTest {
                         "Already acknowledged",
                         "Someone had already acknowledged this finding. Nothing new was recorded."),
                 page("closed", () -> AckPages.outcome(AckOutcome.CLOSED), 200, "Finding closed",
-                        "A later deploy fixed this finding or removed its component. Nothing was recorded."),
+                        "A later deploy closed this finding: it was fixed, its component was removed, or it no "
+                                + "longer applies. Nothing was recorded."),
                 page("gone", () -> AckPages.outcome(AckOutcome.GONE), 410, "Link no longer works",
                         "The finding, or the person this link was sent to, is no longer on record. "
                                 + "Nothing was recorded."),

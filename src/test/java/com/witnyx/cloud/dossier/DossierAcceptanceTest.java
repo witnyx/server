@@ -352,7 +352,7 @@ class DossierAcceptanceTest extends DatabaseTest {
         clock.set(at(RADAR_RUN));
         AlertDispatcher alerts = dispatcher();
 
-        assertThat(radarRun(alerts)).isEqualTo(new Run(new RemediationResult(1, 0, 0),
+        assertThat(radarRun(alerts)).isEqualTo(new Run(new RemediationResult(1, 0, 0, 0),
                 new RadarResult(1, 1, 0, 1, 0, 0), new DispatchResult(1, 1, 0, 0, 0)));
         assertThat(smtp.messages()).singleElement().satisfies(email -> {
             assertThat(email.recipients()).containsExactly(EMAIL);
@@ -378,7 +378,7 @@ class DossierAcceptanceTest extends DatabaseTest {
         fix = upload("2.0.1");
         clock.set(at(NEXT_RADAR_RUN));
 
-        assertThat(radarRun(alerts)).isEqualTo(new Run(new RemediationResult(1, 1, 0),
+        assertThat(radarRun(alerts)).isEqualTo(new Run(new RemediationResult(1, 1, 0, 0),
                 new RadarResult(1, 1, 0, 0, 0, 0), new DispatchResult(0, 0, 0, 0, 0)));
         assertThat(smtp.messages()).hasSize(1);
         chain = scope.call(tenant.id(), () -> evidence.entries(tenant.evidenceChainId(), 1, 100));

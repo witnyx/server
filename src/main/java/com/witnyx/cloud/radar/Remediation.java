@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -36,7 +37,11 @@ import java.util.UUID;
  *   <li>components have it, and {@link KnownWhenService} says no vulnerability affecting any of their versions
  *       (each with the epoch its package URL was stored with) shares an identifier with the finding (compared
  *       exactly, as the radar joins them): one {@code fixed} entry. A version affected only by another
- *       vulnerability counts as fixed; the radar opens a finding of its own for that one;</li>
+ *       vulnerability counts as fixed; the radar opens a finding of its own for that one. But when one of those
+ *       components still has the version the finding was opened on, as the package URLs name it (their epoch
+ *       qualifier aside), the deploy fixed nothing: the ledger no longer reads that version as affected, for
+ *       instance since the entry that matched it is for another distribution release (issue #16). That is one
+ *       {@code not_applicable} entry instead;</li>
  *   <li>otherwise, or when such a component has no version to ask about, nothing.</li>
  * </ul>
  * The entry names the finding and the deploy, and the finding is closed with that entry's seq at the deploy's
@@ -53,8 +58,9 @@ public class Remediation {
     static final int PAGE_SIZE = 1000;
 
     private static final String ACTOR = "system";
-    private static final String FIXED = "fixed";
-    private static final String REMOVED = "removed";
+    private static final String FIXED = EvidenceType.FIXED.wireName();
+    private static final String REMOVED = EvidenceType.REMOVED.wireName();
+    private static final String NOT_APPLICABLE = EvidenceType.NOT_APPLICABLE.wireName();
 
     private final ProductionDeploys deploys;
     private final FindingStore findings;
@@ -120,19 +126,33 @@ public class Remediation {
             Map<UUID, Long> openingSeqs = new HashMap<>();
             // by the package URL as stored: Purl's equality leaves the epoch out
             Map<String, KnownWhen> answers = new HashMap<>();
+            Map<ComponentKey, String> openingPurls = null;
             for (Finding finding : open) {
                 long openingSeq = openingSeqs.computeIfAbsent(finding.openedDeploy(),
                         opening -> deploys.evidenceSeq(tenant, opening).orElseThrow());
                 if (openingSeq >= deploy.evidenceSeq()) {
                     continue; // opened from this deploy, or from a later one
                 }
-                String closedAs = closedAs(finding, deployed.get(finding.packageKey()), answers);
+                List<Deployed> components = deployed.get(finding.packageKey());
+                String closedAs = closedAs(finding, components, answers);
+                if (FIXED.equals(closedAs)) {
+                    if (openingPurls == null) {
+                        openingPurls = deploys.purls(tenant, open.stream()
+                                .map(f -> new ComponentKey(f.openedDeploy(), f.openedComponent())).toList());
+                    }
+                    if (runsTheOpeningVersion(components,
+                            openingPurls.get(new ComponentKey(finding.openedDeploy(), finding.openedComponent())))) {
+                        closedAs = NOT_APPLICABLE;
+                    }
+                }
                 if (closedAs != null) {
                     close(tenant, chain, deploy, finding, closedAs);
                     if (closedAs.equals(FIXED)) {
                         counts.fixed++;
-                    } else {
+                    } else if (closedAs.equals(REMOVED)) {
                         counts.removed++;
+                    } else {
+                        counts.notApplicable++;
                     }
                 }
             }
@@ -167,12 +187,29 @@ public class Remediation {
         return FIXED;
     }
 
-    /** Appends {@code fixed} or {@code removed} and closes the finding at the deploy's {@code received_at}. */
+    /**
+     * Whether one of the components still has the version the finding was opened on, as the package URLs name it:
+     * without their {@code epoch} qualifier, which a package URL stored before issue #10 left out whatever its SBOM
+     * said. So a change of epoch alone, or of how the version is stored, is never called fixed. False when the
+     * opening component's package URL is not known.
+     *
+     * @param opening the opening component's package URL as stored, or null
+     */
+    private static boolean runsTheOpeningVersion(List<Deployed> components, String opening) {
+        Optional<String> version = opening == null ? Optional.empty() : Purl.tryParse(opening).map(Purl::version);
+        return version.isPresent()
+                && components.stream().anyMatch(component -> version.get().equals(component.purl().version()));
+    }
+
+    /**
+     * Appends {@code fixed}, {@code removed} or {@code not_applicable} and closes the finding at the deploy's
+     * {@code received_at}.
+     */
     private void close(UUID tenant, long chain, ProductionDeploy deploy, Finding finding, String closedAs) {
         Map<String, Object> subject = new LinkedHashMap<>();
         subject.put("finding", finding.id().toString());
         subject.put("deploy", deploy.deployId().toString());
-        EvidenceType type = closedAs.equals(FIXED) ? EvidenceType.FIXED : EvidenceType.REMOVED;
+        EvidenceType type = EvidenceType.fromWireName(closedAs);
         EvidenceEntry entry = evidence.append(chain, type, subject, List.of(), ACTOR);
         findings.close(tenant, finding.id(), closedAs, deploy.deployId(), entry.seq(), deploy.receivedAt());
     }
@@ -199,15 +236,17 @@ public class Remediation {
         int deploys;
         int fixed;
         int removed;
+        int notApplicable;
 
         void add(Counts other) {
             deploys += other.deploys;
             fixed += other.fixed;
             removed += other.removed;
+            notApplicable += other.notApplicable;
         }
 
         RemediationResult result() {
-            return new RemediationResult(deploys, fixed, removed);
+            return new RemediationResult(deploys, fixed, removed, notApplicable);
         }
     }
 }

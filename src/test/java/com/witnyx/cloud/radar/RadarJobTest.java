@@ -67,7 +67,7 @@ class RadarJobTest {
     }
 
     private void answerZeros(UUID tenant) {
-        answer(tenant, new RemediationResult(0, 0, 0), new RadarResult(0, 0, 0, 0, 0, 0), DispatchResult.NONE);
+        answer(tenant, new RemediationResult(0, 0, 0, 0), new RadarResult(0, 0, 0, 0, 0, 0), DispatchResult.NONE);
     }
 
     @Test
@@ -107,16 +107,17 @@ class RadarJobTest {
     @Test
     void oneSummaryLineSumsTheCountsOfEveryTenant(CapturedOutput output) {
         when(directory.tenantIds()).thenReturn(List.of(FIRST, SECOND));
-        answer(FIRST, new RemediationResult(1, 2, 3), new RadarResult(5, 6, 8, 9, 10, 12),
+        answer(FIRST, new RemediationResult(1, 2, 3, 4), new RadarResult(5, 6, 8, 9, 10, 12),
                 new DispatchResult(15, 17, 20, 21, 22));
-        answer(SECOND, new RemediationResult(2, 3, 4), new RadarResult(6, 7, 9, 10, 13, 17),
+        answer(SECOND, new RemediationResult(2, 3, 4, 7), new RadarResult(6, 7, 9, 10, 13, 17),
                 new DispatchResult(16, 20, 21, 22, 25));
 
         job(true).run();
 
         assertThat(linesContaining(output, "radar: ")).singleElement().asString()
                 .containsPattern("\\bINFO\\b")
-                .endsWith("radar: 2 tenants (0 steps failed); remediation: 3 deploys, 5 fixed, 7 removed; "
+                .endsWith("radar: 2 tenants (0 steps failed); remediation: 3 deploys, 5 fixed, 7 removed, "
+                        + "11 not applicable; "
                         + "matching: 11 deploys, 13 components, 17 skipped, 19 opened, 23 not affected, "
                         + "29 newly exploited; alerts: 31 emails, 37 accepted, 41 refused, 43 failed, 47 findings waiting");
     }
@@ -150,14 +151,14 @@ class RadarJobTest {
 
     @Test
     void aTenantWhoseMatchingFailsStillGetsAlerts(CapturedOutput output) {
-        when(remediation.processTenant(FIRST)).thenReturn(new RemediationResult(0, 0, 0));
+        when(remediation.processTenant(FIRST)).thenReturn(new RemediationResult(0, 0, 0, 0));
         when(radar.matchTenant(FIRST)).thenThrow(new IllegalStateException("matching"));
         when(alerts.dispatchTenant(FIRST)).thenReturn(new DispatchResult(1, 1, 0, 0, 0));
 
         RadarJob.TenantRun run = job(true).runTenant(FIRST);
 
         verify(alerts).dispatchTenant(FIRST);
-        assertThat(run).isEqualTo(new RadarJob.TenantRun(new RemediationResult(0, 0, 0), null,
+        assertThat(run).isEqualTo(new RadarJob.TenantRun(new RemediationResult(0, 0, 0, 0), null,
                 new DispatchResult(1, 1, 0, 0, 0)));
         assertThat(lineContaining(output, "radar: the matching step for tenant " + FIRST + " failed "
                 + "(java.lang.IllegalStateException)")).containsPattern("\\bERROR\\b");
@@ -170,7 +171,7 @@ class RadarJobTest {
 
         RadarJob.TenantRun run = job(true).runTenant(FIRST);
 
-        assertThat(run).isEqualTo(new RadarJob.TenantRun(new RemediationResult(0, 0, 0),
+        assertThat(run).isEqualTo(new RadarJob.TenantRun(new RemediationResult(0, 0, 0, 0),
                 new RadarResult(0, 0, 0, 0, 0, 0), null));
         assertThat(run.failedSteps()).isEqualTo(1);
         assertThat(lineContaining(output, "radar: the alerts step for tenant " + FIRST
@@ -182,13 +183,13 @@ class RadarJobTest {
     void failedStepsAreCountedAndTheNextTenantStillRuns(CapturedOutput output) {
         String secret = "relation findings: " + UUID.randomUUID();
         when(directory.tenantIds()).thenReturn(List.of(FIRST, SECOND, THIRD));
-        when(remediation.processTenant(FIRST)).thenReturn(new RemediationResult(1, 1, 0));
+        when(remediation.processTenant(FIRST)).thenReturn(new RemediationResult(1, 1, 0, 0));
         when(radar.matchTenant(FIRST)).thenThrow(new DataAccessResourceFailureException(secret));
         when(alerts.dispatchTenant(FIRST)).thenReturn(new DispatchResult(1, 1, 0, 0, 0));
         when(remediation.processTenant(SECOND)).thenThrow(new IllegalStateException(secret));
         when(radar.matchTenant(SECOND)).thenThrow(new IllegalStateException(secret));
         when(alerts.dispatchTenant(SECOND)).thenReturn(DispatchResult.NONE);
-        answer(THIRD, new RemediationResult(1, 0, 0), new RadarResult(1, 5, 0, 1, 0, 0),
+        answer(THIRD, new RemediationResult(1, 0, 0, 0), new RadarResult(1, 5, 0, 1, 0, 0),
                 new DispatchResult(1, 1, 0, 0, 0));
 
         job(true).run();
@@ -199,7 +200,8 @@ class RadarJobTest {
         assertThat(linesContaining(output, " step for tenant ")).hasSize(3)
                 .allMatch(line -> line.matches(".*\\bERROR\\b.*"));
         assertThat(lineContaining(output, "radar: 3 tenants (3 steps failed)"))
-                .endsWith("radar: 3 tenants (3 steps failed); remediation: 2 deploys, 1 fixed, 0 removed; "
+                .endsWith("radar: 3 tenants (3 steps failed); remediation: 2 deploys, 1 fixed, 0 removed, "
+                        + "0 not applicable; "
                         + "matching: 1 deploys, 5 components, 0 skipped, 1 opened, 0 not affected, "
                         + "0 newly exploited; alerts: 2 emails, 2 accepted, 0 refused, 0 failed, 0 findings waiting");
         assertThat(output.getAll()).doesNotContain(secret);
@@ -293,7 +295,7 @@ class RadarJobTest {
             when(remediation.processTenant(FIRST)).thenAnswer(invocation -> {
                 inside.countDown();
                 release.await(10, TimeUnit.SECONDS);
-                return new RemediationResult(0, 0, 0);
+                return new RemediationResult(0, 0, 0, 0);
             });
             runner = Thread.ofVirtual().start(job::run);
             assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();

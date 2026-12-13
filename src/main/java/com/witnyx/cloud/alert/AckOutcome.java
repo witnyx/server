@@ -9,7 +9,7 @@ public enum AckOutcome {
     /** The finding was acknowledged before, by this link or another; nothing was recorded. */
     ALREADY_ACKNOWLEDGED,
 
-    /** A later deploy fixed the finding or removed its component; nothing was recorded. */
+    /** A later deploy closed the finding: fixed, removed or not applicable; nothing was recorded. */
     CLOSED,
 
     /** The finding, or the person the link was sent to, no longer exists; nothing was recorded. */

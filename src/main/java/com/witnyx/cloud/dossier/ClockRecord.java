@@ -15,8 +15,8 @@ import java.util.Objects;
  * @param closed             the closing deploy's entry time, or null while open
  * @param timeToAcknowledge  from {@code firstAcceptedAlert} to {@code acknowledged}, or null
  * @param timeToFix          from {@code firstAcceptedAlert}, or from {@code opened} when no alert was accepted, to
- *                           {@code closed}; null while open
- * @param fixMeasuredFrom    {@link #FROM_ALERT} or {@link #FROM_OPENED}; null while open
+ *                           {@code closed}; null while open, and for a {@code not_applicable} close
+ * @param fixMeasuredFrom    {@link #FROM_ALERT} or {@link #FROM_OPENED}; null when {@code timeToFix} is
  */
 public record ClockRecord(
         Instant opened,

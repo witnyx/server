@@ -13,13 +13,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EvidenceTypeTest {
 
-    /** The spec's names, in the order the plans added them: C1's two, C2's two, C3's six, then C4's one. */
+    /**
+     * The spec's names, in the order the plans added them: C1's two, C2's two, C3's six, C4's one, then
+     * {@code not_applicable} (issue #16).
+     */
     @Test
     void wireNamesAreTheSpecNames() {
         assertThat(Arrays.stream(EvidenceType.values()).map(EvidenceType::wireName)).containsExactly(
                 "source_snapshot", "source_unavailable", "deploy", "upload_gap_reported",
                 "finding_opened", "not_affected_recorded", "alert_sent", "alert_acknowledged", "fixed", "removed",
-                "export");
+                "export", "not_applicable");
     }
 
     @ParameterizedTest
