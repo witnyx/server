@@ -4,7 +4,7 @@
 # pnpm --dir web run build (the web app, which the jar holds), then mvn -q verify, then
 # bash scripts/notice.sh build target/witnyx-cloud.jar web/dist/.vite/license.md target/NOTICE.
 # The base image is pinned by digest; it is multi-architecture, so --platform linux/amd64 works from an ARM Mac.
-FROM eclipse-temurin:25-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd
+FROM eclipse-temurin:25-jre-noble@sha256:e1f573688f5faf6da5726c0edc3a52bfd8b160f512532ba3aa5a37a79d5c9ffb
 
 RUN groupadd --system --gid 10001 witnyx \
  && useradd --system --uid 10001 --gid witnyx --home-dir /nonexistent --shell /usr/sbin/nologin witnyx \
